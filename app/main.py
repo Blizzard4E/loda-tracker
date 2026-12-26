@@ -12,6 +12,7 @@ sys.path.insert(0, HERE)
 import android  # noqa: E402
 import autostart  # noqa: E402
 import credentials  # noqa: E402
+import loda  # noqa: E402
 import neon  # noqa: E402
 import schedule  # noqa: E402
 import single  # noqa: E402
@@ -98,6 +99,7 @@ class Api:
         self._check_lock = threading.Lock()
         self._auto_thread = None
         self.phone = {"open": False, "opening": False, "error": None}
+        self.loda_job = {"running": False, "text": "", "error": None}  # installing Loda from a file
         self._sync = neon.Sync()
         self._phone_grace, self._stray_since = time.time() + 30, None  # phone opened by the user, with a window
 
@@ -125,6 +127,7 @@ class Api:
         st = android.status()
         st["loda_installed"] = android.loda_installed() if android.phone_running() else None
         st["phone_running"] = android.phone_running()
+        st["loda_version"] = store.settings()["loda_installed"] if st["phone"] else None
         return st
 
     def hypervisor(self):
@@ -175,10 +178,13 @@ class Api:
     def setup_progress(self):
         return self.setup
 
-    def open_phone(self, launch_loda=False):
-        """Open the phone WITH a window so the user can install / log in / close a pop-up."""
+    def open_phone(self, show=None):
+        """Open the phone WITH a window so the user can install / log in / close a pop-up.
+        show: "loda" opens Loda, "store" opens Loda's page in the Play Store."""
         if self.check["running"]:
             return {"error": "A check is running. Wait for it to finish."}
+        if self.loda_job["running"]:
+            return {"error": "Loda is being installed. Wait for it to finish."}
         if self.phone["opening"]:
             return {"ok": True}
         self.phone.update(opening=True, open=True, error=None)
@@ -186,9 +192,12 @@ class Api:
         def work():
             try:
                 android.stop_phone()
-                android.start_phone(window=True)
-                if launch_loda:
+                serial = android.start_phone(window=True)
+                if show == "loda":
                     android.launch_loda()
+                elif show == "store":
+                    loda.open_store(serial)
+                    threading.Thread(target=self._watch_loda, daemon=True).start()
             except Exception as e:
                 self.phone["error"] = str(e)
                 self.setup.update(error=str(e))
@@ -200,8 +209,118 @@ class Api:
     def close_phone(self):
         self.phone.update(open=False)
         self._phone_grace = time.time() + 60  # shutting down takes a moment; don't call it a runaway
-        threading.Thread(target=android.stop_phone, daemon=True).start()
+
+        def work():
+            self._note_loda()
+            android.stop_phone()
+        threading.Thread(target=work, daemon=True).start()
         return {"ok": True}
+
+    # --- the Loda app: installing it, and newer versions ---
+    def _note_loda(self):
+        """Remember the version on the running phone."""
+        try:
+            serial = android.phone_serial()
+            now = loda.installed(serial) if serial else None
+            if now and now["name"] != store.settings()["loda_installed"]:
+                store.save_settings(loda_installed=now["name"])
+        except Exception as e:
+            print("loda version:", type(e).__name__, flush=True)
+
+    def _watch_loda(self):
+        """While the phone is open on the Play Store: notice when Loda is installed or updated."""
+        while self.phone["open"] and not self.check["running"]:
+            self._note_loda()
+            time.sleep(5)
+
+    def choose_loda_file(self):
+        """Ask for an APK file, check it, and install it in the background (see loda_state)."""
+        if self.check["running"]:
+            return {"error": "A check is running. Wait for it to finish."}
+        if self.loda_job["running"] or self.phone["opening"]:
+            return {"error": "The phone is busy. Try again in a minute."}
+        import webview
+        kind = getattr(getattr(webview, "FileDialog", None), "OPEN", None) or webview.OPEN_DIALOG
+        path = self._window.create_file_dialog(kind, file_types=("Android app (*.apk)", "All files (*.*)"))
+        if not path:
+            return {"cancelled": True}
+        path = path if isinstance(path, str) else path[0]
+        try:
+            loda.check_file(path)  # say no before starting the phone
+        except loda.LodaError as e:
+            return {"error": str(e)}
+        with self._check_lock:
+            if self.check["running"] or self.loda_job["running"]:
+                return {"error": "The phone is busy. Try again in a minute."}
+            self.loda_job = {"running": True, "text": "Starting the phone", "error": None}
+        threading.Thread(target=self._install_loda, args=(path,), daemon=True).start()
+        return {"ok": True}
+
+    def _install_loda(self, path):
+        job, mine = self.loda_job, False
+        try:
+            serial = android.phone_serial()
+            if not serial:
+                mine = True
+                serial = android.start_phone(window=False)
+            job["text"] = "Installing Loda"
+            store.save_settings(loda_installed=loda.install(serial, path)["name"])
+        except loda.LodaError as e:
+            job["error"] = str(e)
+        except Exception as e:
+            android.log(f"install Loda: {type(e).__name__}: {e}")
+            job["error"] = "Loda couldn't be installed. Try again. Details are in setup.log."
+        finally:
+            if mine:
+                job["text"] = "Closing the phone"
+                android.stop_phone()
+            self._phone_grace = time.time() + 60
+            job["running"] = False
+
+    def loda_state(self):
+        s = store.settings()
+        update = loda.is_newer(s["loda_newest"], s["loda_installed"])
+        return {"installed": s["loda_installed"], "newest": s["loda_newest"], "update": update,
+                "required": update and bool(s["loda_failed"]),
+                "hidden": s["loda_not_now"] == s["loda_newest"], "job": dict(self.loda_job)}
+
+    def loda_not_now(self):
+        store.save_settings(loda_not_now=store.settings()["loda_newest"])
+        return self.loda_state()
+
+    def _notify(self, text):
+        """A Windows notification from the tray icon. False if there is no icon to show it."""
+        try:
+            self._tray.notify(text, "Loda Tracker")
+            return True
+        except Exception:
+            return False
+
+    def _tell_if_required(self):
+        """One notification per version, only when checks fail and Loda is out of date."""
+        s = self.loda_state()
+        if s["required"] and store.settings()["loda_notified"] != s["newest"] and self._notify(
+                f"The last check failed and Loda is out of date. Open Loda Tracker to update it to {s['newest']}."):
+            store.save_settings(loda_notified=s["newest"])
+
+    def _ask_newest(self):
+        """Google's public page, at most once a day. If it can't be read, nothing happens."""
+        s = store.settings()
+        if not (s["setup_done"] and s["loda_installed"]) or 0 <= time.time() - s["loda_asked"] < 86400:
+            return
+        store.save_settings(loda_asked=time.time())  # first, so a failure waits a day too
+        new = loda.newest()
+        if new:
+            store.save_settings(loda_newest=new)
+            self._tell_if_required()
+
+    def _newest_loop(self):  # its own thread: a slow page never holds up a check
+        while True:
+            time.sleep(60)
+            try:
+                self._ask_newest()
+            except Exception as e:
+                print("loda update:", type(e).__name__, flush=True)
 
     def win_minimize(self):
         self._window.minimize()
@@ -234,7 +353,7 @@ class Api:
         if not running and not self.phone["opening"]:
             self.phone["open"] = False  # closed from its own window
         # a phone nobody should be running: no check, not opened by the user, not just closing
-        stray = (not self.check["running"] and not self.phone["open"] and not self.phone["opening"]
+        stray = (not self.check["running"] and not self.loda_job["running"] and not self.phone["open"] and not self.phone["opening"]
                  and time.time() > self._phone_grace and (running or android.phone_process_running()))
         if not stray:
             self._stray_since = None
@@ -246,6 +365,8 @@ class Api:
     def force_close_phone(self):
         if self.check["running"]:
             return {"error": "A check is running. Wait for it to finish."}
+        if self.loda_job["running"]:
+            return {"error": "Loda is being installed. Wait for it to finish."}
         ok = android.force_stop_phone()
         self._stray_since = None
         return {"ok": ok} if ok else {"error": "The phone is still running. Restart the computer to end it."}
@@ -261,6 +382,8 @@ class Api:
         with self._check_lock:
             if self.check["running"]:
                 return {"ok": True}
+            if self.loda_job["running"]:
+                return {"error": "Loda is being installed. Wait for it to finish, then check."}
             self.check = {"running": True, "lines": [], "ok": None, "started": time.time()}
             self.phone["open"] = False
         args = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, os.path.abspath(__file__)]
@@ -293,6 +416,9 @@ class Api:
                     if ok:
                         break
                 self.check["ok"] = ok
+                if not test_unexpected:
+                    store.save_settings(loda_failed=not ok)
+                    self._tell_if_required()
                 if ok and failed:
                     store.update_error_state(recovered=failed)
             except Exception as e:
@@ -349,7 +475,8 @@ class Api:
             try:
                 s = store.settings()
                 user_phone = self.phone["open"] and (self.phone["opening"] or android.phone_running())
-                if s.get("setup_done") and not self.check["running"] and not user_phone:
+                if s.get("setup_done") and not self.check["running"] and not user_phone \
+                        and not self.loda_job["running"]:
                     due = schedule.missed(s.get("check_times"), datetime.now(), self._last_start(), self._since(s))
                     if due:
                         # remember the attempt first, so a check that can't start isn't retried in a loop
@@ -363,6 +490,7 @@ class Api:
         if not self._auto_thread:
             self._auto_thread = threading.Thread(target=self._auto_loop, daemon=True)
             self._auto_thread.start()
+            threading.Thread(target=self._newest_loop, daemon=True).start()
 
     def set_check_times(self, times):
         times = schedule.clean_times(times)
@@ -382,6 +510,7 @@ class Api:
         v["settings"] = store.settings()
         v["schedule"] = self.schedule_info()
         v["login"] = self.login_info()
+        v["loda"] = self.loda_state()
         v["connectors"] = self.connectors_state()
         return v
 

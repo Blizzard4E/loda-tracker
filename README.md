@@ -19,11 +19,18 @@ Your data stays on your PC. Online backup and sharing are optional. This is a pe
 
 1. Download `Loda Tracker Setup` from [Releases](https://github.com/Blizzard4E/loda-tracker/releases/latest) and run it. No admin rights needed.
 2. Windows may say "Windows protected your PC", because the installer isn't signed. Click **More info > Run anyway**.
-3. Follow the setup steps in the app. It downloads the Android emulator (about 3.5 GB, once), then you install Loda from the Play Store on the virtual phone and log in.
+3. Follow the setup steps in the app:
+   - **Android tools:** it downloads the Android emulator, about 3.5 GB, once.
+   - **Install Loda:** choose a Loda APK file, which needs no Google account, or use the Play Store on the virtual phone.
+   - **Log in to Loda:** enter your Loda phone number and password in Loda Tracker. It signs in for you and runs the first check.
+
+**Where to get the APK file:** only from your own phone, where you installed Loda from the Play Store, or from Loda itself. Never use an APK download site: Loda Tracker types your Loda password into this app. The file isn't included here because it's Loda's app, not ours. Loda Tracker only installs a file that is Loda and is signed by Loda, and Android checks the signature again.
 
 You need 64-bit Windows with virtualization turned on; the setup checks this. Windows on ARM isn't supported.
 
 **Updating:** run the new installer. It closes the app for you, but won't interrupt a running check. Orders, settings and the virtual phone are kept. Data from 1.0.x is converted the first time the new version opens, after a backup is made. Don't go back to 1.0.x on converted data.
+
+**When Loda has a new version:** Loda Tracker tells you. If checks still work, the update can wait. If a check fails and Loda is out of date, update it with the Play Store or a newer APK file. Your Loda login is kept.
 
 **Uninstalling:** Windows Settings > Apps. Your orders and the emulator stay in `%LOCALAPPDATA%\LodaTracker`; delete that folder to remove them too.
 
@@ -57,7 +64,7 @@ The page shows the last update your PC sent, so it works while the PC is off. To
 
 ## Privacy
 
-There is no Loda Tracker server and no analytics. Your data goes nowhere else unless you connect the accounts above or share a link.
+There is no Loda Tracker server and no analytics. Your data goes nowhere else unless you connect the accounts above or share a link. Once a day the app opens Loda's public Play Store page to see the newest version number; nothing about you is sent.
 
 | Data | Where it is |
 |---|---|

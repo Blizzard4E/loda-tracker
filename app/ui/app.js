@@ -183,6 +183,7 @@ function render() {
         <b>The phone is running in the background, but no check is.</b>
         <div class="muted" style="font-size:12.5px">It was probably left behind when the app closed during a check. It uses memory and blocks the next check.</div></div>
         <button class="btn primary" id="forceClose">Force close the phone</button></div>` : ""}
+      ${renderLoda()}
       ${S.checkShown ? renderCheckbar() : ""}
       ${S.route === "orders" ? renderOrders() : S.route === "errors" ? renderErrors() : S.route === "connectors" ? renderConnectors() : renderSettings()}
     </main>`;
@@ -216,12 +217,94 @@ function bindCommon() {
   }));
   const ao = document.getElementById("addOrder");
   if (ao) ao.onclick = () => { if (S.route !== "orders") { S.route = "orders"; render(); } openEditor(null); };
+  const lu = document.getElementById("lodaUpdate");
+  if (lu) lu.onclick = openLodaUpdate;
+  const ln = document.getElementById("lodaNotNow");
+  if (ln) ln.onclick = async () => { S.view.loda = await api.loda_not_now(); render(); };
   const cn = document.getElementById("checkNow");
   if (cn) cn.onclick = () => startCheck(false);
   const cl = document.getElementById("closeCheck");
   if (cl) cl.onclick = () => { S.checkShown = false; render(); };
   const lg = document.getElementById("checkLog");
   if (lg) lg.scrollTop = lg.scrollHeight;
+}
+
+/* ---------- the Loda app: installing and updating it ---------- */
+const storeSteps = (press) => h`<ol><li>Sign in with a Google account if the phone asks.</li>
+  <li>If Loda's page isn't open, search for <b>Loda</b>.</li>
+  <li>Press <b>${press}</b> and wait until it's done.</li></ol>`;
+
+/* Pick a file and install it. show(job) gets each new step; returns {ok}, {cancelled} or {error} */
+async function installLodaFile(show) {
+  const r = await api.choose_loda_file();
+  if (r.error || r.cancelled) return r;
+  for (let last = null; ;) {
+    const { job } = await api.loda_state();
+    if (!job.running) return job.error ? { error: job.error } : { ok: true };
+    if (job.text !== last) show(job);
+    last = job.text;
+    await new Promise((done) => setTimeout(done, 800));
+  }
+}
+
+function renderLoda() {
+  const l = S.view.loda;
+  if (!l.update || (l.hidden && !l.required)) return "";
+  const busy = S.check.running ? "disabled" : "";
+  if (l.required) return h`<div class="runaway"><div class="txt"><b>Loda needs an update.</b>
+      <div class="muted" style="font-size:12.5px">The last check failed, and the phone has Loda ${esc(l.installed)} while ${esc(l.newest)} is out. Update it, then check again.</div></div>
+    <button class="btn primary" id="lodaUpdate" ${busy}>Update Loda</button></div>`;
+  return h`<div class="runaway quiet"><div class="txt">Loda ${esc(l.newest)} is available. <span class="muted">Checks still work with ${esc(l.installed)}.</span></div>
+    <button class="btn ghost small" id="lodaNotNow">Not now</button><button class="btn small" id="lodaUpdate" ${busy}>Update</button></div>`;
+}
+
+function openLodaUpdate() {
+  const l = S.view.loda;
+  const d = openDialog(`Update Loda to ${l.newest}`, h`
+    <p>The phone has ${esc(l.installed)}. Your Loda login and orders are kept.</p>
+    <button type="button" class="choice" id="byStore"><b>Use the Play Store</b><span>Opens the phone on Loda's page. You press Update there.</span></button>
+    <button type="button" class="choice" id="byFile"><b>Choose a newer APK file</b><span>Use the file from your own phone or from Loda, never from an APK site.</span></button>`);
+  const file = document.getElementById("byFile");
+  file.onclick = async () => {
+    let stopped = false;
+    const r = await d.run(file, "Checking the file", async () => {
+      const done = await installLodaFile((job) => (file.querySelector("b").textContent = job.text));
+      stopped = !!done.cancelled;
+      if (!done.ok) return done;
+      const now = await api.loda_state();
+      return now.update ? { error: `The phone now has Loda ${now.installed}, but ${now.newest} is out. Choose a newer file.` } : done;
+    });
+    if (stopped) return openLodaUpdate();
+    if (r && !r.error) lodaDone();
+  };
+  document.getElementById("byStore").onclick = async () => {
+    const r = await api.open_phone("store");
+    if (r.error) { document.getElementById("formErr").textContent = r.error; return; }
+    lodaStoreDialog();
+  };
+}
+
+async function lodaDone() { closeOverlay(); await loadView(); render(); }
+
+function lodaStoreDialog() {
+  const d = openDialog("Update Loda in the Play Store", h`<p>The phone opens in its own window. It can take a minute to appear. In it:</p>
+    ${storeSteps("Update")}<div class="note" id="lodaNow" role="status">Waiting for the update</div>`,
+    `<button class="btn primary" id="go">Close the phone</button>`);
+  document.getElementById("cancel").textContent = "Hide";
+  document.getElementById("go").onclick = async () => {
+    await d.run(document.getElementById("go"), "Closing", async () => { await api.close_phone(); return { ok: true }; });
+    S.phone = { open: false, opening: false };
+    lodaDone();
+  };
+  watchPhone();
+  (async function look() {
+    if (!d.form.isConnected) return;
+    const now = await api.loda_state(), box = document.getElementById("lodaNow");
+    if (!box) return;
+    if (!now.update) box.textContent = `Loda ${now.installed} is installed. You can close the phone.`;
+    else if ((S.phone || {}).error) box.textContent = "Couldn't open the phone: " + S.phone.error;
+    setTimeout(look, 3000);
+  })();
 }
 
 /* ---------- schedule: countdown and watching for scheduled checks ---------- */
@@ -274,7 +357,8 @@ setInterval(async () => {
 
 /* ---------- running a check ---------- */
 async function startCheck(test) {
-  await api.run_check(!!test);
+  const r = await api.run_check(!!test);
+  if (r.error) return alert(r.error);
   S.check = { running: true, lines: [], ok: null };
   S.checkShown = true;
   render();
@@ -904,7 +988,7 @@ function watchPhone() {
 
 function bindPhoneControls() {
   $app.querySelectorAll("[data-phone-open]").forEach((b) => (b.onclick = async () => {
-    const r = await api.open_phone(true);
+    const r = await api.open_phone("loda");
     if (r.error) { S.phone = Object.assign({}, S.phone, { error: r.error }); return render(); }
     S.phone = Object.assign({}, S.phone, { opening: true, open: true, error: null });
     render(); watchPhone();
@@ -996,7 +1080,7 @@ function renderSettings() {
     </div>
     ${renderLogin()}
     <div class="panel">
-      <div class="panel-row"><div class="txt"><b>Open the phone</b><span>Shows the virtual phone in a window with Loda open: close a pop-up, log in again, or update Loda.</span></div>
+      <div class="panel-row"><div class="txt"><b>Open the phone</b><span>Shows the virtual phone in a window with Loda open: close a pop-up or log in again.</span></div>
         </div>
       <div class="panel-row" style="padding-top:0">${phoneControls(false)}</div>
       <div class="panel-row"><div class="txt"><b>Test the failsafe</b><span>Runs a check that deliberately leaves Loda, to confirm it stops and writes an error report.</span></div>
@@ -1021,7 +1105,7 @@ function renderLogin() {
 }
 
 // in the overlay: Settings itself redraws every second during a check, which would wipe the typing
-function openLogin() {
+function openLogin(after) {
   $overlay.innerHTML = h`<div class="scrim" id="scrim"></div>
     <form class="modal" id="loginForm">
       <h2>Loda login</h2>
@@ -1033,7 +1117,7 @@ function openLogin() {
         <div class="hint">Type them exactly as you do in Loda. They're encrypted and stay on this PC.</div>
       </div>
       <div class="foot"><span class="error-text" id="formErr" style="flex:1;align-self:center"></span>
-        <button type="button" class="btn" id="cancel">Cancel</button><button class="btn primary">Save login</button></div>
+        <button type="button" class="btn" id="cancel">Cancel</button><button class="btn primary">${after ? "Save and sign in" : "Save login"}</button></div>
     </form>`;
   document.getElementById("scrim").onclick = closeOverlay;
   document.getElementById("cancel").onclick = closeOverlay;
@@ -1041,7 +1125,9 @@ function openLogin() {
     e.preventDefault();
     const r = await api.save_login(document.getElementById("loginUser").value, document.getElementById("loginPass").value);
     if (r.error) { document.getElementById("formErr").textContent = r.error; return; }
-    closeOverlay(); S.view.login = r; render();
+    closeOverlay();
+    if (after) return after(r);
+    S.view.login = r; render();
   };
   setTimeout(() => document.getElementById("loginUser").focus(), 0);
 }
@@ -1112,7 +1198,7 @@ function bindSettings() {
     S.view.schedule.open_at_login = r.open_at_login;
   };
   const le = document.getElementById("loginEdit");
-  if (le) le.onclick = openLogin;
+  if (le) le.onclick = () => openLogin();
   const lc = document.getElementById("loginClear");
   if (lc) lc.onclick = async () => { S.view.login = await api.clear_login(); render(); };
   document.getElementById("testFail").onclick = () => startCheck(true);
@@ -1122,7 +1208,7 @@ function bindSettings() {
 
 /* ---------- first-time setup ---------- */
 async function refreshSetupStatus() {
-  S.setup.status = await api.setup_status();
+  [S.setup.status, S.setup.login] = await Promise.all([api.setup_status(), api.login_info()]);
 }
 
 function virtGuide(s) {
@@ -1227,54 +1313,73 @@ function renderSetup() {
         <div class="actions"><button class="btn primary" id="install" ${st.accepted ? "" : "disabled"}>Install</button></div>`}`}
   </li>`;
 
-  const step2Active = st.step === 2, step2Done = st.step > 2;
-  const card2 = h`<li class="step-card ${step2Done ? "done" : step2Active ? "active" : "locked"}">
-    <h3>Install Loda and log in once</h3>
-    ${step2Done ? `<p>Done.</p>` : step2Active ? h`
-      <p>The phone opens in its own window. In it:</p>
+  const job = st.lodaJob || {}, file = job.running;
+  const loda = s.loda_installed === false ? null : s.loda_version;
+  const card2 = h`<li class="step-card ${st.step > 2 ? "done" : st.step === 2 ? "active" : "locked"}">
+    <h3>Install Loda on the virtual phone</h3>
+    ${st.step > 2 ? `<p>Installed${loda ? `: Loda ${esc(loda)}` : ""}.</p>` : st.step < 2 ? `<p>From a file, or from the Play Store.</p>` : h`
+      ${virtGuide(s)}
+      ${file ? `<div class="actions" style="margin-bottom:10px"><span class="spinner"></span><span class="muted">${esc(job.text)}. This can take a few minutes the first time.</span></div>` : h`
+        ${loda ? `<div class="note">Loda ${esc(loda)} is installed on the phone.</div>` : ""}
+        ${job.error ? `<div class="note err">${esc(job.error)}</div>` : ""}
+        <button class="choice" id="lodaFile"><b>Choose Loda APK file</b><span>No Google account needed. Use the file from your own phone or from Loda, never from an APK site.</span></button>
+        <button class="choice" id="openPhone"><b>Use the Play Store</b><span>Opens the phone on Loda's page. You sign in with a Google account.</span></button>
+        ${st.phoneOpened ? h`<p style="margin-top:12px">The phone can take a minute to appear. In it:</p>${storeSteps("Install")}` : ""}
+        <div class="actions" style="margin-top:12px"><button class="btn primary" id="lodaNext" ${loda ? "" : "disabled"}>Continue</button></div>`}`}
+  </li>`;
+
+  const login = st.login || {};
+  const byHand = st.byHand || !login.supported;
+  const card3 = h`<li class="step-card ${st.step > 3 ? "done" : st.step === 3 ? "active" : "locked"}">
+    <h3>Log in to Loda</h3>
+    ${st.step > 3 ? `<p>Done.</p>` : st.step < 3 ? `<p>With your Loda phone number and password.</p>` : byHand ? h`
+      <p>The phone opens with Loda in it:</p>
       <ol>
-        <li>Open <b>Play Store</b> and sign in with a Google account (a spare one is fine).</li>
-        <li>Install <b>Loda</b> and open it.</li>
         <li>If asked, choose your country and language, then log in on the <b>Me</b> tab. Tick <b>Remember me</b> on your <b>very first</b> login:
           if you log in once without it, Loda never remembers you again until it's reinstalled.</li>
-        <li>If a <b>Security Alert</b> warning pops up ("Beware of fake accounts"), close it with the <b>X</b> at its top right.
-          The tracker closes it by itself on later checks.</li>
+        <li>If a <b>Security Alert</b> warning pops up ("Beware of fake accounts"), close it with the <b>X</b> at its top right.</li>
       </ol>
-      ${virtGuide(s)}
-      ${s.phone_running && s.loda_installed === false ? `<div class="note">Loda isn't installed on the phone yet.</div>` : ""}
-      ${s.phone_running && s.loda_installed ? `<div class="note">Loda is installed on the phone.</div>` : ""}
       <div class="actions">
-        <button class="btn ${st.phoneOpened ? "" : "primary"}" id="openPhone">${st.phoneOpened ? "Reopen phone" : "Open the phone"}</button>
-        <button class="btn ${st.phoneOpened ? "primary" : ""}" id="setupDone" ${st.phoneOpened ? "" : "disabled"}>I've set everything up</button>
-        ${st.phoneOpened ? `<span class="faint" style="font-size:12px">The phone can take a minute to appear.</span>` : ""}
-      </div>` : `<p>Opens the phone so you can install Loda from the Play Store and log in.</p>`}
+        <button class="btn ${st.handOpened ? "" : "primary"}" id="handOpen">${st.handOpened ? "Reopen phone" : "Open the phone"}</button>
+        <button class="btn ${st.handOpened ? "primary" : ""}" id="handDone" ${st.handOpened ? "" : "disabled"}>I've logged in</button>
+        ${login.supported ? `<button class="btn ghost" id="notByHand">Back</button>` : ""}
+        ${st.handOpened ? `<span class="faint" style="font-size:12px">The phone can take a minute to appear.</span>` : ""}
+      </div>` : h`
+      <p>${login.saved ? `Your login is saved for ${esc(login.user)}.` : "Enter it here once."} Loda Tracker signs in for you, now and whenever Loda signs you out.
+        It's encrypted and stays on this PC.</p>
+      <div class="actions">
+        ${login.saved ? `<button class="btn primary" id="signIn">Sign in and check</button><button class="btn" id="setupLogin">Change login</button>`
+          : `<button class="btn primary" id="setupLogin">Enter Loda login</button>`}
+        <button class="btn ghost small" id="byHand">Log in on the phone instead</button>
+      </div>`}
   </li>`;
 
   const fc = st.firstCheck;
   const c = S.check;
-  const card3 = h`<li class="step-card ${fc && fc.ok ? "done" : st.step === 3 ? "active" : "locked"}">
+  const card4 = h`<li class="step-card ${fc && fc.ok ? "done" : st.step === 4 ? "active" : "locked"}">
     <h3>First check</h3>
-    ${st.step < 3 ? `<p>The phone closes and the tracker does a full run on its own, without a window.</p>` : h`
+    ${st.step < 4 ? `<p>Signs in and reads your packages on its own, without a window.</p>` : h`
       ${c.running ? h`<div class="actions" style="margin-bottom:8px"><span class="spinner"></span><span class="muted">${esc(stepLine(c.lines))}</span></div>` : ""}
       ${fc && fc.ok ? `<p>It worked. Your packages are in.</p>` : ""}
       ${fc && !fc.ok ? h`<div class="note err">${esc(((fc.lines || []).find((l) => l.startsWith("RUN FAILED")) || "The check stopped.").replace(/^RUN FAILED /, "Stopped "))}</div>
         ${(fc.lines || []).some((l) => /unrecognised screen/.test(l))
           ? `<p>It stopped on a screen it doesn't know, often a pop-up in Loda. Click <b>Open the phone again</b>, close any pop-up
              or warning with its <b>X</b>, check you're still logged in, then click <b>Try again</b>.</p>`
-          : `<p>Often the fix is to open the phone again and log in.</p>`}
+          : byHand ? `<p>Often the fix is to open the phone again and log in.</p>`
+          : `<p>If the login didn't work, check the phone number and password with <b>Change login</b>.</p>`}
         <p class="faint" style="font-size:12px">Screenshots and a report were saved; you can view them under Errors after setup.</p>` : ""}
       <div class="checkbar-log" id="checkLog" style="border:1px solid var(--line-2);border-radius:6px;margin-bottom:12px">${esc((c.lines || []).filter((l) => !/screenshot \d/.test(l)).slice(-40).join("\n")) || "Starting…"}</div>
       <div class="actions">
         ${fc && fc.ok ? `<button class="btn primary" id="finish">Open Loda Tracker</button>` : ""}
-        ${fc && !fc.ok ? `<button class="btn" id="back2">Open the phone again</button><button class="btn primary" id="retry">Try again</button><button class="btn ghost" id="finishAnyway">Finish anyway</button>` : ""}
+        ${fc && !fc.ok ? `${byHand ? "" : `<button class="btn" id="fixLogin">Change login</button>`}<button class="btn" id="back2">Open the phone again</button><button class="btn primary" id="retry">Try again</button><button class="btn ghost" id="finishAnyway">Finish anyway</button>` : ""}
       </div>`}
   </li>`;
 
   $app.innerHTML = h`<div class="winbar pywebview-drag-region">${winControls()}</div><div class="setup">
     <div class="brand" style="margin-bottom:22px"><span class="brand-mark"></span>Loda Tracker</div>
     <h1>Set up</h1>
-    <p class="lead">Loda doesn't send notifications, so Loda Tracker opens it in a virtual phone and reads your package statuses for you. This takes three steps.</p>
-    <ol class="steps-v">${card1}${card2}${card3}</ol>
+    <p class="lead">Loda doesn't send notifications, so Loda Tracker opens it in a virtual phone and reads your package statuses for you. This takes four steps.</p>
+    <ol class="steps-v">${card1}${card2}${card3}${card4}</ol>
   </div>`;
   bindSetup();
   const lg = document.getElementById("checkLog");
@@ -1309,34 +1414,52 @@ function bindSetup() {
     };
     tick();
   };
-  const op = document.getElementById("openPhone");
-  if (op) op.onclick = async () => {
-    await api.open_phone();
-    st.phoneOpened = true;
+  const on = (id, f) => { const el = document.getElementById(id); if (el) el.onclick = f; };
+  on("openPhone", async () => {
+    const r = await api.open_phone("store");
+    st.lodaJob = { error: r.error };
+    st.phoneOpened = !r.error;
     renderSetup();
-    // keep the "Loda installed" hint fresh while the phone is open
+    // notice when Loda appears on the phone; redraw only then, a redraw could swallow a click
     clearTimeout(st._poll);
     const poll = async () => {
-      if (st.step !== 2 || S.route !== "setup") return;
+      if (st.step !== 2 || S.route !== "setup" || (st.lodaJob || {}).running) return;
+      const was = JSON.stringify(st.status);
       await refreshSetupStatus();
-      if (st.step === 2) renderSetup();
+      if (st.step === 2 && was !== JSON.stringify(st.status)) renderSetup();
       st._poll = setTimeout(poll, 5000);
     };
-    st._poll = setTimeout(poll, 5000);
-  };
-  const done = document.getElementById("setupDone");
-  if (done) done.onclick = async () => {
-    clearTimeout(st._poll);
-    st.step = 3; st.firstCheck = null;
-    S.check = { running: true, lines: [], ok: null };
+    if (st.phoneOpened) st._poll = setTimeout(poll, 5000);
+  });
+  on("lodaFile", async () => {
+    const r = await installLodaFile((job) => { st.lodaJob = job; renderSetup(); });
+    if (r.cancelled) return;
+    st.lodaJob = { error: r.error };
+    await refreshSetupStatus();
     renderSetup();
-    await api.close_phone();
-    await startCheckSetup();
-  };
+  });
+  on("lodaNext", async () => {
+    clearTimeout(st._poll);
+    st.lodaJob = null; st.step = 3; st.byHand = st.handOpened = false;
+    if (st.phoneOpened) { st.phoneOpened = false; await api.close_phone(); }
+    renderSetup();
+  });
+  const firstCheck = async () => { st.step = 4; st.firstCheck = null; await startCheckSetup(); };
+  on("signIn", firstCheck);
+  on("setupLogin", () => openLogin(async (l) => { st.login = l; await firstCheck(); }));
+  on("fixLogin", () => openLogin(async (l) => { st.login = l; await firstCheck(); }));
+  on("byHand", () => { st.byHand = true; renderSetup(); });
+  on("notByHand", () => { st.byHand = false; renderSetup(); });
+  on("handOpen", async () => {
+    const r = await api.open_phone("loda");
+    if (r.error) return alert(r.error);
+    st.handOpened = true; renderSetup();
+  });
+  on("handDone", firstCheck);  // the check closes the phone itself
   const retry = document.getElementById("retry");
   if (retry) retry.onclick = async () => { st.firstCheck = null; await startCheckSetup(); };
   const back = document.getElementById("back2");
-  if (back) back.onclick = () => { st.step = 2; st.firstCheck = null; st.phoneOpened = false; renderSetup(); };
+  if (back) back.onclick = () => { st.step = 3; st.byHand = true; st.handOpened = false; st.firstCheck = null; renderSetup(); };
   const fin = document.getElementById("finish") || document.getElementById("finishAnyway");
   if (fin) fin.onclick = async () => {
     await api.finish_setup();
@@ -1348,7 +1471,8 @@ function bindSetup() {
 }
 
 async function startCheckSetup() {
-  await api.run_check(false);
+  const r = await api.run_check(false);
+  if (r.error) alert(r.error);
   S.check = { running: true, lines: [], ok: null };
   renderSetup();
   pollCheck();

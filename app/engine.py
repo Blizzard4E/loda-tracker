@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 warnings.filterwarnings("ignore")
 import android
 import credentials
+import loda
 import store
 
 android.apply_env()
@@ -187,6 +188,16 @@ def tap(timeout=20, **kw):
     return n
 
 
+def permission_button():
+    """The "Don't allow" button of an Android permission question, or None. Loda works without any."""
+    for n in nodes():
+        a = n.attrib
+        if (a.get("package") or "").endswith(".permissioncontroller") and \
+                re.search(r":id/permission_deny(_and_dont_ask_again)?_button$", a.get("resource-id") or ""):
+            return n
+    return None
+
+
 # ---------- app flow ----------
 def tab_bar(im):
     """Looks at the actual pixels of the bottom strip (the page keeps closed pages
@@ -248,6 +259,8 @@ def popup_close_showing(im):
 def screen():
     """Which screen is really showing: pixels decide, text only fills in details
     (the page keeps closed pages hidden in its content)."""
+    if permission_button() is not None:
+        return "permission"
     texts = {n.attrib.get("text") or "" for n in nodes() if n.attrib.get("package") == PKG}
     im = d.screenshot().convert("RGB")
     tab = tab_bar(im)
@@ -382,6 +395,10 @@ def open_app_and_login():
             J.write(f"    tap 'close pop-up (X)' at {POPUP_X}")
             d.click(*POPUP_X)
             time.sleep(2)
+        elif s == "permission":
+            n = permission_button()
+            if n is not None:
+                tap_node(n, "Don't allow")
         elif s == "country":
             tap(text="Cambodia")
         elif s == "language":
@@ -718,6 +735,29 @@ def save(packages):
     print("==================")
 
 
+def note_loda(serial):
+    """Remember which version of Loda is on the phone. Not knowing it never stops a check."""
+    try:
+        now = loda.installed(serial)
+        if now:
+            log(f"  Loda {now['name']}")
+            store.save_settings(loda_installed=now["name"])
+            return
+    except Exception as e:
+        log(f"  Loda's version is unknown ({type(e).__name__})")
+        return
+    if not android.loda_installed() and android.phone_serial() == serial:
+        raise Stop("Loda isn't installed on the phone. Install it in Settings > Setup, then check again.")
+
+
+def outdated_note():
+    s = store.settings()
+    if not loda.is_newer(s["loda_newest"], s["loda_installed"]):
+        return ""
+    return (f" - Loda is out of date: the phone has {s['loda_installed']} and the newest is {s['loda_newest']}. "
+            "Update Loda, then check again.")
+
+
 def main(window=False, test_unexpected=False):
     global d, J
     import traceback
@@ -755,6 +795,7 @@ def main(window=False, test_unexpected=False):
         log(f"  {serial} screen: {w}x{h}")
         if (w, h) != (1080, 2400):
             raise Stop(f"phone screen is {w}x{h}, the tracker is built for 1080x2400")
+        note_loda(serial)
         open_app_and_login()
         packages = read_all_packages()
         check_pickups(packages)
@@ -762,9 +803,9 @@ def main(window=False, test_unexpected=False):
         save(packages)
         ok = True
     except Stop as e:
-        J.fail(str(e))
+        J.fail(str(e) + ("" if test_unexpected else outdated_note()))
     except Exception as e:
-        J.fail(f"{type(e).__name__}: {e}", traceback.format_exc())
+        J.fail(f"{type(e).__name__}: {e}" + ("" if test_unexpected else outdated_note()), traceback.format_exc())
     finally:
         log("shutting phone down")
         try:

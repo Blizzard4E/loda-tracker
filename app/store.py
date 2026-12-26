@@ -164,6 +164,12 @@ DEFAULT_SETTINGS = {
     "neon": None,    # {"host", "backed_up_at", "pending"} when the online backup is connected; never the login
     "vercel": None,  # {"url", "project"} when the sharing page is connected; never the token
     "login_failures": 0,  # saved login: tries in a row that did not get in
+    "loda_installed": None,  # Loda's version on the phone, as last seen
+    "loda_newest": None,     # newest version on Google's public page
+    "loda_asked": 0,         # when that page was last asked (time.time())
+    "loda_not_now": None,    # the version the user chose "Not now" for
+    "loda_notified": None,   # the version a "must update" notification was shown for
+    "loda_failed": False,    # the last check (with its retries) failed
     "retries": 1,  # scheduled checks: tries again this many times before it counts as failed
 }
 

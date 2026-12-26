@@ -448,6 +448,8 @@ input[type="time"] { color-scheme: inherit; }
 .runaway { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; padding: 10px 14px; border-radius: 10px;
   border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); background: color-mix(in srgb, var(--danger) 10%, transparent); font-size: 13px; }
 .runaway .txt { flex: 1; }
+.runaway.quiet { border-color: var(--line); background: var(--surface); }
+.step-card .choice, .modal .choice { cursor: pointer; color: inherit; font: inherit; } .choice b { font-size: 13.5px; }
 
 /* ---------- our own title bar (frameless window) ---------- */
 .topbar { user-select: none; -webkit-user-select: none; }
