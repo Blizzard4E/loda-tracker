@@ -2,7 +2,9 @@
 
 A Windows app that checks your Loda packages for you. It runs the Loda app on a hidden virtual Android phone, reads every package, and shows where each one is in one list.
 
-Everything stays on your PC. Online backup and sharing are optional.
+> **Only for packages from China sent through Loda.** It follows Loda's own route, from the China warehouse to pickup in Cambodia, using your Loda account. It can't track anything else: other couriers, other countries, or numbers that aren't in your Loda packages.
+
+Your data stays on your PC. Online backup and sharing are optional. This is a personal project and isn't made by or connected to Loda.
 
 ## What it does
 
@@ -15,7 +17,7 @@ Everything stays on your PC. Online backup and sharing are optional.
 
 ## Install
 
-1. Download `Loda Tracker Setup` from [Releases](../../releases/latest) and run it. No admin rights needed.
+1. Download `Loda Tracker Setup` from [Releases](https://github.com/Blizzard4E/loda-tracker/releases/latest) and run it. No admin rights needed.
 2. Windows may say "Windows protected your PC", because the installer isn't signed. Click **More info > Run anyway**.
 3. Follow the setup steps in the app. It downloads the Android emulator (about 3.5 GB, once), then you install Loda from the Play Store on the virtual phone and log in.
 
@@ -27,28 +29,54 @@ You need 64-bit Windows with virtualization turned on; the setup checks this. Wi
 
 ## Online backup and sharing (optional)
 
-Both are set up on the **Connectors** page and use your own free accounts.
+The app works fully without these. Both use your own free accounts, and you connect them on the **Connectors** page. Vercel needs Neon connected first.
 
-| Connector | What it does | What you paste |
-|---|---|---|
-| **Neon** | Backs up orders, tags, results and settings after each check or edit. Can be restored on another PC. | Database connection string |
-| **Vercel** (needs Neon) | Puts a read-only sharing page online. | Access token, used once and not saved |
+### 1. Neon: online backup
 
-Use a new Neon project just for this app.
+1. In Loda Tracker, open **Connectors** and click **Connect Neon**, then **Open Neon**. Sign up or log in.
+2. Create a new project just for this app. Pick the region closest to you, such as Singapore.
+3. In the project, click **Connect** and copy the connection string. It starts with `postgresql://`. If the password is hidden, click **Show password** first.
+4. Paste it into Loda Tracker and click **Connect**.
 
-**To share:** on **Orders**, click the share button above the table, then **New link**, and pick one or more tags.
+The app creates its own tables and makes the first backup. After that it backs up after each check and each edit. If the database already has a backup, for example from your old PC, it asks whether to restore or replace it.
 
-- A link shows only orders with those tags. Any other tags on those orders are never sent to the visitor.
-- Nothing is picked at first. "All tags" is a separate choice, and orders without a tag are never shared.
-- Visitors see the order name, tracking number, stage and history. They can't change anything.
-- Anyone who has a link can open it until you turn it off.
-- The page shows the last update your PC sent, so it works while the PC is off.
+### 2. Vercel: sharing page
+
+1. Click **Connect Vercel**, then **Open Vercel**. Sign up or log in.
+2. Create a token with access to your account. A short expiry is fine, because it's used only once.
+3. Paste it into Loda Tracker and click **Connect**. It takes about a minute.
+
+You don't need to set up a project, variables or a database yourself. You can delete the token in Vercel afterwards.
+
+### 3. Share a link
+
+1. On **Orders**, click the share button above the table, then **New link**.
+2. Pick one or more tags and click **Create link**, then **Copy**.
+
+The page shows the last update your PC sent, so it works while the PC is off. To stop sharing, use **Turn off** next to a link, or **Disconnect** on the Connectors page to stop them all.
 
 ## Privacy
 
-- The Loda login and the Neon connection string are encrypted by Windows for your user account on your PC.
-- The Loda login, pickup messages, logs and screenshots are never part of the backup or the sharing page.
-- The sharing page uses its own database login, which can only look up a single link.
+There is no Loda Tracker server and no analytics. Your data goes nowhere else unless you connect the accounts above or share a link.
+
+| Data | Where it is |
+|---|---|
+| Orders, names, tags, results | On your PC. Also in your own Neon database if you connect it |
+| Loda phone number and password | Only on your PC, encrypted by Windows for your user account. Used to sign in to the Loda app |
+| Neon connection string | Only on your PC, encrypted the same way |
+| Vercel token | Not saved. Used once during setup |
+| Pickup messages, logs, screenshots | Only on your PC |
+
+**What someone with a link can see:** the name, tracking number, stage and history of orders with that link's tags.
+
+**What they can't see:** other orders, orders without a tag, or any other tags on the orders they can see. Those are removed in the database, before anything is sent to the visitor. They can't change anything, and pickup messages are never shared.
+
+**Good to know**
+
+- Links contain a long random code, so they can't be guessed. But anyone who gets a link can open it until you turn it off.
+- Order names are shown as you typed them, so don't put private notes in them.
+- The sharing page has its own database login, stored in Vercel as a secret. It can only look up one link at a time.
+- Error reports exported as a zip contain screenshots of your Loda account. Check them before you send them to anyone.
 
 ## For developers
 
@@ -58,7 +86,6 @@ Use a new Neon project just for this app.
 | `web/` | The sharing page: React, Tailwind and shadcn/ui, plus one Vercel function. The built page in `web/dist` is committed and ships with the app |
 | `tests/` | Automatic tests |
 | `packaging/` | The Inno Setup installer script |
-| `docs/` | Specs for the connectors and tag IDs |
 
 **Build the installer:** run `build_windows.bat`. It installs Python 3.12 and Inno Setup if they're missing, and writes to `dist-windows`. For a new version, change `AppVersion` in `packaging/windows/LodaTracker.iss`.
 
