@@ -10,9 +10,10 @@ const mode = window.FAKE || {};
 const signedIn = () => localStorage.getItem("accessToken");
 const press = (what) => fetch("/pressed?" + encodeURIComponent(what)); // the test reads which buttons were used
 
+const slideAway = async (m) => { await m.animate([{ opacity: 1 }, { opacity: 0 }], 200).finished; m.remove(); }; // as Loda: needs a page that is drawn
 function modal(html, cls) {
   const m = $(`<ion-modal class="show-modal ${cls || ""}">${html}</ion-modal>`);
-  m.dismiss = async () => { press("dismiss"); setTimeout(() => m.remove(), 200); return true; };
+  m.dismiss = async () => { press("dismiss"); slideAway(m); return true; };
   document.body.append(m); return m;
 }
 function login() {
@@ -24,7 +25,7 @@ function login() {
     press("login");
     const [user, password] = Array.from(m.querySelectorAll("input")).map((i) => i.value);
     const r = await fetch(API + "auth/api/Login/", { method: "POST", body: JSON.stringify({ user, password }) }).then((x) => x.json());
-    if (r.AccessToken) { localStorage.setItem("accessToken", r.AccessToken); m.remove(); show(); }
+    if (r.AccessToken) { localStorage.setItem("accessToken", r.AccessToken); await slideAway(m); show(); }
   };
 }
 function popup(html) { document.body.append($(`<ion-alert>${html}</ion-alert>`)); }

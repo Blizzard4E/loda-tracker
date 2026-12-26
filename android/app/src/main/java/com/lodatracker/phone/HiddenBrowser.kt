@@ -1,12 +1,18 @@
 package com.lodatracker.phone
 
 import android.annotation.SuppressLint
+import android.app.Presentation
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
 import android.os.Handler
 import android.os.Looper
-import android.view.View
+import android.util.DisplayMetrics
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ServiceWorkerClient
@@ -23,19 +29,29 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
-import kotlin.math.roundToInt
 
-/** Loda's page in a WebView that is never on the screen. The page is 412 x 915 on every phone, whatever its
-    screen or text size, as on the PC. The Loda script decides everything; this only loads, runs and draws. */
+/** Loda's page in a WebView on a screen of its own, which nobody sees. It needs one: without a screen Android hardly
+    draws a page, and Loda's login page and tracking panel then never finish closing. That screen also makes the page
+    412 x 915 on every phone, whatever the real screen or text size, as on the PC. The Loda script decides
+    everything; this only loads, runs and draws. */
 class HiddenBrowser(private val app: Context) {
     private var web: WebView? = null
-    private val width = (412 * app.resources.displayMetrics.density).roundToInt()
-    private val height = (915 * app.resources.displayMetrics.density).roundToInt()
+    private var screen: VirtualDisplay? = null
+    private var window: Presentation? = null
+    private var frames: ImageReader? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     fun open(script: String) = onMain<Boolean>(20) { r ->
         check(WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) { "Android System WebView is too old. Update it in the Play Store." }
-        val w = WebView(app)
+        val drawn = ImageReader.newInstance(WIDTH * SCALE, HEIGHT * SCALE, PixelFormat.RGBA_8888, 3)
+        frames = drawn
+        drawn.setOnImageAvailableListener({ it.acquireLatestImage()?.close() }, main) // nobody looks at them
+        val own = app.getSystemService(DisplayManager::class.java).createVirtualDisplay(
+            "Loda check", WIDTH * SCALE, HEIGHT * SCALE, DisplayMetrics.DENSITY_MEDIUM * SCALE, drawn.surface, DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY)
+        screen = own
+        val stage = Presentation(app, own.display)
+        window = stage
+        val w = WebView(stage.context)
         web = w
         w.settings.apply {
             javaScriptEnabled = true
@@ -57,8 +73,9 @@ class HiddenBrowser(private val app: Context) {
             override fun shouldInterceptRequest(request: WebResourceRequest) = refuse(request)
         })
         WebViewCompat.addDocumentStartJavaScript(w, script, setOf("*"))
-        w.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
-        w.layout(0, 0, width, height)
+        stage.setContentView(w, ViewGroup.LayoutParams(WIDTH * SCALE, HEIGHT * SCALE))
+        stage.window?.setLayout(WIDTH * SCALE, HEIGHT * SCALE)
+        stage.show()
         r.complete(true)
     }
 
@@ -72,8 +89,9 @@ class HiddenBrowser(private val app: Context) {
         page().postVisualStateCallback(0, object : WebView.VisualStateCallback() {
             override fun onComplete(id: Long) {
                 try {
-                    val b = Bitmap.createBitmap(412, 915, Bitmap.Config.RGB_565)
-                    Canvas(b).apply { scale(412f / width, 915f / height) }.let { page().draw(it) }
+                    val full = Bitmap.createBitmap(WIDTH * SCALE, HEIGHT * SCALE, Bitmap.Config.RGB_565)
+                    page().draw(Canvas(full)) // a WebView ignores a smaller scale here, so the picture is made smaller after
+                    val b = Bitmap.createScaledBitmap(full, WIDTH, HEIGHT, true)
                     r.complete(ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 60, it) }.toByteArray())
                 } catch (e: Throwable) {
                     r.completeExceptionally(e)
@@ -82,11 +100,21 @@ class HiddenBrowser(private val app: Context) {
         })
     }
 
-    fun close() = onMain<Boolean>(10) { r -> web?.destroy(); web = null; CookieManager.getInstance().flush(); r.complete(true) }
+    fun close() = onMain<Boolean>(10) { r ->
+        window?.dismiss(); window = null
+        web?.destroy(); web = null
+        screen?.release(); screen = null
+        frames?.close(); frames = null
+        CookieManager.getInstance().flush()
+        r.complete(true)
+    }
 
     private fun page() = checkNotNull(web) { "the hidden browser ended by itself" }
 
     companion object {
+        private const val WIDTH = 412
+        private const val HEIGHT = 915
+        private const val SCALE = 2
         private val main = Handler(Looper.getMainLooper())
 
         /** Only Loda's own servers can be reached: no ads, maps, chat or tracking of others. */
