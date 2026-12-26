@@ -180,6 +180,47 @@ def stop_sharing(dsn):
         _stop_sharing(c)
 
 
+def allow_page(dsn):
+    """Give the sharing page a fresh login that can run get_share and nothing else. Returns its connection string."""
+    password = secrets.token_urlsafe(32)
+    with _tx(dsn) as c:
+        c.run(f"{'ALTER' if _has_reader(c) else 'CREATE'} ROLE {READER} LOGIN NOINHERIT PASSWORD '{password}'")
+        c.run(f"GRANT USAGE ON SCHEMA public TO {READER}")
+        c.run(f"GRANT EXECUTE ON FUNCTION public.get_share(text) TO {READER}")
+    u = urllib.parse.urlsplit(dsn)
+    host = u.hostname.replace(".", "-pooler.", 1)  # the shared address suits a function that connects per visit
+    return f"postgresql://{READER}:{password}@{host}{u.path}?sslmode=verify-full"
+
+
+def shares(dsn):
+    """The links that work, newest first."""
+    with _tx(dsn) as c:
+        rows = c.run("SELECT id, all_tags, tags, created FROM public.loda_shares WHERE revoked IS NULL "
+                     "ORDER BY created DESC, id")
+    return [{"id": i, "all_tags": a, "tags": t, "created": d.astimezone().isoformat(timespec="seconds")}
+            for i, a, t, d in rows]
+
+
+def add_share(dsn, tag_ids, all_tags):
+    """A link for these tags, or for all of them, which has to be asked for on its own."""
+    tag_ids = sorted(set(tag_ids or []))
+    if bool(all_tags) == bool(tag_ids):
+        raise NeonError("Pick at least one tag, or All tags.")
+    if not set(tag_ids) <= store.tags().keys():
+        raise NeonError("One of those tags no longer exists.")
+    link = secrets.token_urlsafe(24)  # 192 random bits
+    with _tx(dsn) as c:
+        _write(c, *store.export_data())  # so the link never shows an older state
+        c.run("INSERT INTO public.loda_shares (id, all_tags, tags) VALUES (:i, :a, "
+              "ARRAY(SELECT jsonb_array_elements_text(CAST(:t AS jsonb))))", i=link, a=bool(all_tags), t=json.dumps(tag_ids))
+    return link
+
+
+def end_share(dsn, link):
+    with _tx(dsn) as c:
+        c.run("UPDATE public.loda_shares SET revoked = now() WHERE id = :i AND revoked IS NULL", i=link)
+
+
 def delete_all(dsn):
     with _tx(dsn) as c:
         _stop_sharing(c)

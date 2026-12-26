@@ -1,0 +1,30 @@
+@import "tailwindcss";
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  color-scheme: light;
+  --background: #f4f3f0; --card: #fff; --border: #e4e1db; --accent: #e4e1db;
+  --foreground: #1c1b19; --muted-foreground: #6b675f; --ring: #c8561a; --primary: #c8561a;
+  --china: #6d4fc9; --transit: #2563b8; --arrived: #7a6000; --ready: #18794e; --picked: #6b675f; --wait: #6b675f;
+}
+.dark {
+  color-scheme: dark;
+  --background: #151514; --card: #1d1d1b; --border: #31302d; --accent: #31302d;
+  --foreground: #ecebe7; --muted-foreground: #a19d95; --ring: #f0883e; --primary: #f0883e;
+  --china: #a68bf0; --transit: #5e9ff0; --arrived: #e3c14b; --ready: #4fc489; --picked: #a19d95; --wait: #a19d95;
+}
+@theme inline {
+  --color-background: var(--background); --color-card: var(--card); --color-border: var(--border);
+  --color-accent: var(--accent); --color-foreground: var(--foreground); --color-muted-foreground: var(--muted-foreground);
+  --color-ring: var(--ring); --color-primary: var(--primary);
+  --font-sans: -apple-system, "Segoe UI", system-ui, sans-serif;
+}
+@layer base {
+  * { @apply border-border; }
+  body { @apply bg-background text-[15px] text-foreground antialiased; }
+}
+.tag {
+  border-color: color-mix(in srgb, var(--tc) 40%, transparent);
+  background: color-mix(in srgb, var(--tc) 14%, transparent);
+  color: color-mix(in srgb, var(--tc) 35%, var(--foreground));
+}

@@ -1,0 +1,42 @@
+// Times come without a zone and are Cambodia time already: show them as written, wherever the reader is.
+export function when(text, withTime = true) {
+  const m = /^(\d{4})-(\d\d)-(\d\d)(?:[T ](\d\d):(\d\d))?/.exec(text || "");
+  if (!m) return "";
+  const d = new Date(Date.UTC(+m[1], m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)));
+  const day = d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  if (!withTime || !m[4]) return day;
+  return `${day}, ${d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" })}`;
+}
+
+const STAGES = {
+  china: "At China warehouse",
+  transit: "On the way",
+  arrived: "Arrived in Cambodia",
+  ready: "Ready for pickup",
+  picked: "Picked up",
+};
+export const stage = (s) => (Object.hasOwn(STAGES, s) ? { label: STAGES[s], color: s } : { label: "Waiting for update", color: "wait" });
+
+export const eventName = (e) =>
+  e === "Load and send to" ? "Loaded and sent on" : e.charAt(0).toUpperCase() + e.slice(1);
+
+const expected = (e) => e.event.startsWith("Expected");
+
+/** Newest first. An estimate is only shown while it is still ahead. */
+export function timeline(item) {
+  const last = item.latest;
+  return (item.timeline || [])
+    .filter((e) => !expected(e) || item.eta)
+    .map((e) => ({
+      name: eventName(e.event),
+      time: expected(e) ? `${when(e.time, false)} (estimate)` : when(e.time),
+      kind: expected(e) ? "estimate" : last && e.time === last.time && e.event === last.event ? "now" : "done",
+    }))
+    .reverse();
+}
+
+/** Every tag seen on the items, once, by name. */
+export function tagsOf(items) {
+  const seen = new Map(items.flatMap((i) => i.tags).map((t) => [t.name + t.color, t]));
+  return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
