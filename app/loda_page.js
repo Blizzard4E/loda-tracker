@@ -58,8 +58,9 @@
     trace: (q, b) => ({
       no: q.get("ExpressNo"),
       steps: (b.Trace || []).slice().sort((x, y) => x.Sort - y.Sort).map((t) => {
-        const step = { time: stamp(t.OperationTime, 19), event: text(t.NodeTypeName), place: text(t.WarehouseName) || null };
-        if (step.event === "Sent to overseas warehouse" && text(t.BoxSerialNo)) {
+        const step = { time: stamp(t.OperationTime, 19), event: text(t.NodeTypeName), place: text(t.WarehouseName).replace(/^[:\s]+/, "") || null };
+        // every step has the box number; Loda shows it only on the steps that have it in their text
+        if (text(t.BoxSerialNo) && text(t.Description).includes(text(t.BoxSerialNo))) {
           step.shipment = text(t.BoxSerialNo);
           step.transport = text(t.FreightName) || null;
         }

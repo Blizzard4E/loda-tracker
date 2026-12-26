@@ -16,7 +16,7 @@ WIN = sys.platform == "win32"
 SECRET = "eyJTOKENTOKENTOKENTOKENTOKENTOKENTOKENTOKENTOKENTOKEN"
 USER, PASSWORD = "010000001", "made-up-password"
 STEPS = [("Chinese warehouse receipt", "Test City"), ("QC inspection and storage", ""), ("Sent to overseas warehouse", "Test City"),
-         ("Customs release", "")]
+         ("Customs release", ":\n\rTest Shop")]
 
 
 def package(n, state="Has been sent overseas"):
@@ -25,7 +25,7 @@ def package(n, state="Has been sent overseas"):
 
 def trace(no):
     steps = [{"Sort": i, "OperationTime": f"2025-03-1{i}T08:00:0{i}.55", "NodeTypeName": e, "WarehouseName": w, "BoxSerialNo": "Z1234567",
-              "FreightName": "Land Transportation", "Description": e + no} for i, (e, w) in enumerate(STEPS)]
+              "FreightName": "Land Transportation", "Description": e + ("Z1234567Land Transportation" if i == 2 else no)} for i, (e, w) in enumerate(STEPS)]
     return steps[::-1]  # out of order on purpose
 
 
@@ -151,7 +151,7 @@ class WebCheckTests(unittest.TestCase):
             {"time": "2025-03-11 08:00:01", "event": "QC inspection and storage", "place": None},
             {"time": "2025-03-12 08:00:02", "event": "Sent to overseas warehouse", "place": "Test City", "shipment": "Z1234567",
              "transport": "Land Transportation"},
-            {"time": "2025-03-13 08:00:03", "event": "Customs release", "place": None}])
+            {"time": "2025-03-13 08:00:03", "event": "Customs release", "place": "Test Shop"}])
         self.assertEqual((got["TEST0002"]["timeline"], got["TEST0004"]["timeline"]), ([], []))
         self.assertEqual(one["pickup_notice"], {"box": "Z1234567", "place": "Test Shop", "time": "2025-03-21 14:26:04"})
         self.assertNotIn("pickup_notice", got["TEST0002"])  # not received yet

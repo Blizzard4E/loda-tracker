@@ -228,7 +228,7 @@ class VersionTests(Base):
         self.assertFalse(api.loda_state()["update"])
 
     def test_required_tells_once_per_version(self):
-        api = self.api(loda_installed="7.3.3", loda_newest="7.4.0", loda_not_now="7.4.0", loda_failed=True)
+        api = self.api(loda_installed="7.3.3", loda_newest="7.4.0", loda_not_now="7.4.0", loda_failed=True, way="phone")
         self.assertTrue(api.loda_state()["required"])
         api._tell_if_required()
         api._tell_if_required()
