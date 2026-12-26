@@ -161,6 +161,8 @@ DEFAULT_SETTINGS = {
     "last_auto_attempt": None,
     "theme": "dark",
     "tray_hint_shown": False,
+    "neon": None,    # {"host", "backed_up_at", "pending"} when the online backup is connected; never the login
+    "vercel": None,  # {"url", "project"} when the sharing page is connected; never the token
     "login_failures": 0,  # saved login: tries in a row that did not get in
     "retries": 1,  # scheduled checks: tries again this many times before it counts as failed
 }
@@ -499,3 +501,81 @@ def view():
         "last_run": r[-1] if r else None,
         "tags": [dict(all_tags[i], id=i, used=i in used) for i in sorted(all_tags, key=by_name)],
     }
+
+
+# ---------- what may leave this PC (see neon.py) ----------
+BACKUP_SETTINGS = ("theme", "filter", "check_times", "retries", "vercel")
+BACKUP_PACKAGE = ("no", "state", "record_time", "changed_at", "timeline")  # so never pickup_notice
+SHARED_ITEM = ("no", "name", "stage", "step", "steps_total", "eta", "changed_at")
+
+
+def _shared_event(e):
+    """Only Loda's 11 known steps, in our words. Text from Loda never goes out as it is: it could
+    hold a pickup place or code, today or after an update of Loda."""
+    name = next((n for n, _ in STEPS if e["event"].lower().startswith(n.lower()[:18])), "Status update")
+    return {"time": e["time"], "event": name}
+
+
+def shared_items():
+    """[(item, tag IDs)] for the sharing page: tagged orders only, and only the fields listed here."""
+    out = []
+    for i in view()["items"]:
+        if i["tags"]:
+            item = {k: i.get(k) for k in SHARED_ITEM}
+            item["latest"] = _shared_event(i["latest"]) if i.get("latest") else None
+            item["timeline"] = [_shared_event(e) for e in i["timeline"]]
+            out.append((item, i["tags"]))
+    return out
+
+
+def export_data():
+    """(backup, shared items) of the same moment."""
+    with _lock:
+        s, latest = settings(), _load(LATEST)
+        packages = [{k: p[k] for k in BACKUP_PACKAGE if k in p} for p in latest.get("packages", [])]
+        return {
+            "version": DATA_VERSION,
+            "checked_at": latest.get("checked_at"),
+            "orders": orders(),
+            "tags": tags(),
+            "latest": dict(latest, packages=packages),
+            "settings": {k: s.get(k) for k in BACKUP_SETTINGS},
+        }, shared_items()
+
+
+def import_data(data):
+    """Replace the orders, tags and results here with a backup from export_data(). Copies of the
+    current files are kept in a dated folder first."""
+    try:
+        version, o, t, latest, s = (data[k] for k in ("version", "orders", "tags", "latest", "settings"))
+        if version > DATA_VERSION:
+            raise DataError("That backup was saved by a newer Loda Tracker. Install the latest version, then restore it.")
+        ok = (version == DATA_VERSION and all(isinstance(x, dict) for x in (o, t, latest, s))
+              and all(isinstance(x["name"], str) and _good_color(x["color"]) for x in t.values())
+              and {i for order in o.values() for i in order["tags"]} <= t.keys()
+              and all(isinstance(p["no"], str) and isinstance(p["timeline"], list) for p in latest.get("packages", [])))
+    except (KeyError, TypeError, AttributeError):
+        ok = False
+    if not ok:
+        raise DataError("The online backup is damaged, so nothing was restored.")
+    with _lock:
+        folder = os.path.join(os.path.dirname(ORDERS), "before-restore-" + datetime.now().strftime("%Y%m%d-%H%M%S"))
+        try:
+            os.makedirs(folder, exist_ok=True)
+            for path in (ORDERS, TAGS, LATEST, SETTINGS):
+                if os.path.exists(path):
+                    with open(path, "rb") as f:
+                        raw = f.read()
+                    _write_bytes(os.path.join(folder, os.path.basename(path)), raw)
+            # both sets of tags first: a crash in between must not leave orders without their tags
+            _write_tags({**tags(), **t})
+            _write(ORDERS, o)
+            _write(LATEST, latest)
+            cur = settings()
+            cur.update({k: s[k] for k in BACKUP_SETTINGS if k in s})
+            cur["schedule_since"] = datetime.now().isoformat(timespec="seconds")  # no catch-up check for old times
+            _write(SETTINGS, cur)
+            _write_tags(t)
+        except OSError as e:
+            raise DataError(f"The backup could not be restored ({e.strerror or 'disk error'}). "
+                            f"What was here before is in the data folder, in {os.path.basename(folder)}.") from None

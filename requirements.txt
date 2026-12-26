@@ -4,5 +4,8 @@ adbutils==2.12.0
 requests==2.32.5
 lxml==6.2.1
 pillow==11.3.0
+pg8000==1.31.6; python_version >= "3.11"
+pg8000==1.31.5; python_version < "3.11"
+certifi==2026.11.20
 pyinstaller==6.22.3
 pystray==0.19.5; sys_platform == "win32"

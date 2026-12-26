@@ -168,6 +168,7 @@ function render() {
       <nav class="nav">
         <button data-route="orders" class="${S.route === "orders" ? "on" : ""}">Orders</button>
         <button data-route="errors" class="${S.route === "errors" ? "on" : ""}">Errors${errCount ? `<span class="count">${errCount}</span>` : ""}</button>
+        <button data-route="connectors" class="${S.route === "connectors" ? "on" : ""}">Connectors</button>
         <button data-route="settings" class="${S.route === "settings" ? "on" : ""}">Settings</button>
       </nav>
       <div class="spacer pywebview-drag-region"></div>
@@ -183,13 +184,14 @@ function render() {
         <div class="muted" style="font-size:12.5px">It was probably left behind when the app closed during a check. It uses memory and blocks the next check.</div></div>
         <button class="btn primary" id="forceClose">Force close the phone</button></div>` : ""}
       ${S.checkShown ? renderCheckbar() : ""}
-      ${S.route === "orders" ? renderOrders() : S.route === "errors" ? renderErrors() : renderSettings()}
+      ${S.route === "orders" ? renderOrders() : S.route === "errors" ? renderErrors() : S.route === "connectors" ? renderConnectors() : renderSettings()}
     </main>`;
   bindCommon();
   bindWinControls();
   bindPhoneControls();
   if (S.route === "orders") bindOrders();
   if (S.route === "errors") bindErrors();
+  if (S.route === "connectors") bindConnectors();
   if (S.route === "settings") bindSettings();
 }
 
@@ -576,6 +578,118 @@ function openEditor() {
   document.getElementById("scrim").onclick = closeOverlay;
   document.getElementById("cancel").onclick = closeOverlay;
   setTimeout(() => document.getElementById("fName").focus(), 0);
+}
+
+/* ---------- connectors ---------- */
+function renderConnectors() {
+  const n = S.view.connectors.neon;
+  const state = !n.connected ? "" : h`<div class="conn-state">
+      <span><span class="dot" style="background:var(--st-${n.error ? "missing" : "ready"})"></span><b>${n.error ? "Not up to date" : "Connected"}</b></span>
+      <span class="selectable">${esc(n.host)}</span>
+      <span>${n.busy ? "Backing up now" : n.backed_up_at ? `Backed up ${esc(ago(n.backed_up_at))}` : ""}</span></div>
+    ${n.error ? `<div class="error-text" style="margin-top:8px">${esc(n.error)} It tries again after the next change or check.</div>` : ""}`;
+  return h`<h1 class="page-title">Connectors</h1>
+    <p class="lead-line">Both are optional. Without them, everything stays on this PC.</p>
+    <div class="panel"><div class="conn"><div><h2>Online backup</h2>
+      <p>Keeps a copy of your orders, tags and settings in your own Neon database, so you can restore them on another PC.
+        Your Loda login is never included.</p>${state}</div>
+      <div class="side">${n.connected ? `<button class="btn" id="neonOff">Disconnect</button>`
+        : `<button class="btn primary" id="neonOn" ${n.supported ? "" : "disabled"}>${n.supported ? "Connect Neon" : "Windows only"}</button>`}</div></div></div>`;
+}
+
+let connTimer = null;
+function bindConnectors() {
+  const on = (id, f) => { const b = document.getElementById(id); if (b) b.onclick = f; };
+  on("neonOn", openNeon);
+  on("neonOff", openNeonOff);
+  clearTimeout(connTimer);
+  connTimer = setTimeout(refreshConnectors, 2000);
+}
+
+async function refreshConnectors() {
+  if (S.route !== "connectors") return;
+  const now = await api.connectors_state();
+  if (JSON.stringify(now) !== JSON.stringify(S.view.connectors)) { S.view.connectors = now; render(); }
+  else connTimer = setTimeout(refreshConnectors, 2000);  // unchanged: a redraw could swallow a click
+}
+
+/* a dialog that stays put while it works; run() returns {error} or closes it */
+function openDialog(title, body, foot) {
+  $overlay.innerHTML = h`<div class="scrim" id="scrim"></div>
+    <form class="modal wide" id="dlg"><h2>${esc(title)}</h2>
+      <div class="body">${body}<div class="error-text" id="formErr" role="alert"></div></div>
+      <div class="foot"><button type="button" class="btn" id="cancel">Cancel</button>${foot || ""}</div></form>`;
+  const form = document.getElementById("dlg");
+  form.onsubmit = (e) => e.preventDefault();
+  const close = () => { if (!form.dataset.busy) closeOverlay(); };
+  document.getElementById("scrim").onclick = close;
+  document.getElementById("cancel").onclick = close;
+  return {
+    form,
+    async run(button, label, action) {
+      if (form.dataset.busy) return null;
+      form.dataset.busy = "1";
+      const was = button.innerHTML;
+      form.querySelectorAll("button, input").forEach((b) => (b.disabled = true));
+      button.querySelector("b") ? (button.querySelector("b").textContent = label) : (button.textContent = label);
+      document.getElementById("formErr").textContent = "";
+      const r = await action().catch(() => ({ error: "That didn't work. Try again." }));
+      delete form.dataset.busy;
+      if (r.error) {
+        form.querySelectorAll("button, input").forEach((b) => (b.disabled = false));
+        button.innerHTML = was;
+        document.getElementById("formErr").textContent = r.error;
+      }
+      return r;
+    },
+  };
+}
+
+async function connectorsDone() { closeOverlay(); await loadView(); applyTheme(S.view.settings.theme); render(); }
+
+function openNeon() {
+  const d = openDialog("Connect Neon", h`
+    <ol><li>Open Neon and choose your project.</li>
+      <li>Click <b>Connect</b> and copy the connection string. It starts with <span class="mono">postgresql://</span></li></ol>
+    <button type="button" class="btn" id="site" style="margin-bottom:16px">Open Neon</button>
+    <label class="field"><span>Connection string</span><input class="input mono" type="password" id="secret" autocomplete="off" spellcheck="false" required></label>
+    <div class="hint" style="margin-bottom:10px">Encrypted and kept on this PC.</div>`,
+    `<button class="btn primary" id="go">Connect</button>`);
+  document.getElementById("site").onclick = () => api.open_site("neon");
+  const input = document.getElementById("secret");
+  d.form.onsubmit = async (e) => {
+    e.preventDefault();
+    const r = await d.run(document.getElementById("go"), "Connecting", () => api.neon_connect(input.value));
+    if (!r || r.error) return;
+    if (r.exists) openExisting(r.exists); else connectorsDone();
+  };
+  input.focus();
+}
+
+function openExisting(savedAt) {
+  const day = esc(fmt(savedAt));
+  const d = openDialog("This database already has a backup", h`
+    <p>It was saved on ${day}. Which one do you want to keep?</p>
+    <button type="button" class="choice" data-choice="restore"><b>Restore the backup to this PC</b><span>Replaces the orders and tags here. A copy of what's here now is saved first.</span></button>
+    <button type="button" class="choice" data-choice="replace"><b>Replace the backup with this PC</b><span>The online copy from ${day} is overwritten and its shared links stop working. This can't be undone.</span></button>`);
+  const cancel = () => { if (!d.form.dataset.busy) { api.neon_cancel(); closeOverlay(); } };
+  document.getElementById("cancel").onclick = cancel;
+  document.getElementById("scrim").onclick = cancel;
+  d.form.querySelectorAll("[data-choice]").forEach((b) => (b.onclick = async () => {
+    const r = await d.run(b, b.dataset.choice === "restore" ? "Restoring" : "Replacing", () => api.neon_connect(null, b.dataset.choice));
+    if (r && !r.error) connectorsDone();
+  }));
+}
+
+function openNeonOff() {
+  const d = openDialog("Disconnect Neon?", h`
+    <p>Backup stops, and the sharing page stops with it: links you shared stop working. Nothing on this PC changes.</p>
+    <button type="button" class="choice" data-del=""><b>Disconnect and keep the online copy</b><span>You can connect again later and restore it.</span></button>
+    <button type="button" class="choice" data-del="1"><b style="color:var(--danger)">Disconnect and delete the online copy</b><span>Removes Loda Tracker's data from your Neon database.</span></button>`);
+  d.form.querySelectorAll("[data-del]").forEach((b) => (b.onclick = async () => {
+    const r = await d.run(b, "Disconnecting", () => api.neon_disconnect(!!b.dataset.del));
+    if (r && !r.error) connectorsDone();
+  }));
 }
 
 /* ---------- errors ---------- */

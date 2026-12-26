@@ -12,6 +12,7 @@ sys.path.insert(0, HERE)
 import android  # noqa: E402
 import autostart  # noqa: E402
 import credentials  # noqa: E402
+import neon  # noqa: E402
 import schedule  # noqa: E402
 import single  # noqa: E402
 import store  # noqa: E402
@@ -96,6 +97,7 @@ class Api:
         self._check_lock = threading.Lock()
         self._auto_thread = None
         self.phone = {"open": False, "opening": False, "error": None}
+        self._sync = neon.Sync()
         self._phone_grace, self._stray_since = time.time() + 30, None  # phone opened by the user, with a window
 
     # --- startup ---
@@ -298,6 +300,7 @@ class Api:
             finally:
                 self._phone_grace = time.time() + 60
                 self.check["running"] = False
+                self._sync.changed()
 
         threading.Thread(target=work, daemon=True).start()
         return {"ok": True}
@@ -378,6 +381,7 @@ class Api:
         v["settings"] = store.settings()
         v["schedule"] = self.schedule_info()
         v["login"] = self.login_info()
+        v["connectors"] = self.connectors_state()
         return v
 
     # --- saved Loda login ---
@@ -403,12 +407,15 @@ class Api:
         try:
             if old_no and old_no != no:
                 store.delete_order(old_no)
-            return {"ok": True, "no": store.upsert_order(no, name, tags)}
+            r = {"ok": True, "no": store.upsert_order(no, name, tags)}
+            self._sync.changed()
+            return r
         except (ValueError, store.DataError) as e:
             return {"error": str(e)}
 
     def delete_order(self, no):
         store.delete_order(no)
+        self._sync.changed()
         return {"ok": True}
 
     def save_filter(self, f):
@@ -425,6 +432,7 @@ class Api:
     def rename_tag(self, tag_id, name):
         try:
             store.rename_tag(tag_id, name)
+            self._sync.changed()
         except (ValueError, store.DataError) as e:
             return {"error": str(e)}
         return {"ok": True}
@@ -432,9 +440,39 @@ class Api:
     def set_tag_color(self, tag_id, color):
         try:
             store.set_tag_color(tag_id, color)
+            self._sync.changed()
         except (ValueError, store.DataError) as e:
             return {"error": str(e)}
         return {"ok": True}
+
+    # --- connectors (optional): nothing here runs until the user connects something ---
+    def connectors_state(self):
+        return {"neon": self._sync.state()}
+
+    def open_site(self, name):
+        import webbrowser
+        webbrowser.open({"neon": "https://console.neon.tech/"}[name])
+
+    def _connector(self, action):
+        """Run a connector action. Only messages written for the user get out."""
+        try:
+            return action() or {"ok": True}
+        except (neon.NeonError, store.DataError) as e:
+            return {"error": str(e)}
+        except Exception as e:
+            print("connector:", type(e).__name__, flush=True)
+            return {"error": "That didn't work. Try again."}
+
+    def neon_connect(self, text=None, choice=None):
+        if choice == "restore" and self.check["running"]:
+            return {"error": "A check is running. Wait for it to finish, then restore."}
+        return self._connector(lambda: self._sync.connect(text, choice))
+
+    def neon_cancel(self):
+        self._sync.cancel()
+
+    def neon_disconnect(self, delete=False):
+        return self._connector(lambda: self._sync.disconnect(bool(delete)))
 
     # --- errors ---
     def list_errors(self):
@@ -677,6 +715,7 @@ def main():
     except Exception:
         pass
     api.start_auto()
+    api._sync.start()
 
     def on_closed():
         # never leave a phone running behind a closed app (unless a check is mid-way)

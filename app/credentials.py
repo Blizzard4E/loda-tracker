@@ -1,6 +1,7 @@
-"""The saved Loda login, encrypted by Windows (DPAPI): only this Windows user on this PC can read it.
+"""The saved Loda login and the connectors' secrets, encrypted by Windows (DPAPI): only this
+Windows user on this PC can read them.
 
-The password never goes to the page, the logs or settings.json.
+They never go to the page, the logs or settings.json.
 """
 import ctypes, json, os, sys
 
@@ -29,17 +30,28 @@ def _dpapi(name, raw):
         kernel32.LocalFree(out.data)
 
 
+def _write(path, raw):
+    data = _dpapi("CryptProtectData", raw)
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+
+
+def _remove(path):
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+
+
 def save(user, password):
     if not SUPPORTED:
         raise ValueError("Saving the login is only available on Windows.")
     user = (user or "").strip()
     if not user or not password:
         raise ValueError("Enter both your phone number and password.")
-    data = _dpapi("CryptProtectData", json.dumps([user, password]).encode("utf-8"))
-    tmp = PATH + ".tmp"
-    with open(tmp, "wb") as f:
-        f.write(data)
-    os.replace(tmp, PATH)
+    _write(PATH, json.dumps([user, password]).encode("utf-8"))
 
 
 def load():
@@ -55,7 +67,30 @@ def load():
 
 
 def clear():
+    _remove(PATH)
+
+
+# ---------- secrets by name, one file each ----------
+def _secret_path(name):
+    return os.path.join(os.path.dirname(PATH), name + ".secret")
+
+
+def save_secret(name, text):
+    if not SUPPORTED:
+        raise ValueError("Saving this is only available on Windows.")
+    _write(_secret_path(name), text.encode("utf-8"))
+
+
+def load_secret(name):
+    """The text, or None when nothing usable is saved."""
+    if not SUPPORTED:
+        return None
     try:
-        os.remove(PATH)
-    except FileNotFoundError:
-        pass
+        with open(_secret_path(name), "rb") as f:
+            return _dpapi("CryptUnprotectData", f.read()).decode("utf-8")
+    except (OSError, ValueError):
+        return None
+
+
+def clear_secret(name):
+    _remove(_secret_path(name))
