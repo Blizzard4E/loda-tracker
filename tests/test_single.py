@@ -28,17 +28,19 @@ class SingleCopyTests(unittest.TestCase):
         return p, p.stdout.readline().strip()
 
     def test_second_launch_shows_the_first_and_a_crash_frees_it(self):
-        with tempfile.TemporaryDirectory() as t:
-            first, got = self.start(t)
-            self.assertEqual(got, "True")
-            self.assertEqual(self.start(t, "login")[1], "False")
-            time.sleep(1)
-            self.assertFalse((Path(t) / "show.request").exists())  # a start at login asks for nothing
-            self.assertEqual(self.start(t)[1], "False")
-            self.assertEqual(first.stdout.readline().strip(), "show")
-            first.kill()  # like a crash
-            first.wait()
-            self.assertEqual(self.start(t)[1], "True")
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)  # runs last, when no process holds app.lock any more
+        t = folder.name
+        first, got = self.start(t)
+        self.assertEqual(got, "True")
+        self.assertEqual(self.start(t, "login")[1], "False")
+        time.sleep(1)
+        self.assertFalse((Path(t) / "show.request").exists())  # a start at login asks for nothing
+        self.assertEqual(self.start(t)[1], "False")
+        self.assertEqual(first.stdout.readline().strip(), "show")
+        first.kill()  # like a crash
+        first.wait()
+        self.assertEqual(self.start(t)[1], "True")
 
 
 if __name__ == "__main__":

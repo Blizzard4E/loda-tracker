@@ -21,8 +21,6 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-; the app (1.1.0 and later) and its checks hold this while they run, see app/single.py
-AppMutex=LodaTracker
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
@@ -47,11 +45,13 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: 
   but never in the middle of a check. }
 function RunningCount(Extra: String): Integer;
 var
-  Wmi: Variant;
+  Locator, Service, Found: Variant;
 begin
   try
-    Wmi := CreateOleObject('WbemScripting.SWbemLocator').ConnectServer('.', 'root\CIMV2');
-    Result := Wmi.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE Name = "Loda Tracker.exe"' + Extra).Count;
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Service := Locator.ConnectServer('.', 'root\CIMV2');
+    Found := Service.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE Name = "Loda Tracker.exe"' + Extra);
+    Result := Found.Count;
   except
     Result := -1;
   end;

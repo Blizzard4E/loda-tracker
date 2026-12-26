@@ -683,7 +683,6 @@ def main():
         if not single.claim(at_login="--at-login" in sys.argv):
             print("already running", flush=True)
             return
-        single.installer_mutex()
         store.prepare()
     except (store.DataError, OSError) as e:
         print("data not opened:", e, flush=True)
@@ -743,6 +742,5 @@ if __name__ == "__main__":
             except OSError:
                 sys.stdout = sys.stderr = open(os.devnull, "w")
         import engine
-        single.installer_mutex()
         sys.exit(engine.main(window=False, test_unexpected="--test-unexpected" in sys.argv))
     main()

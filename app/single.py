@@ -45,12 +45,3 @@ def watch(show):
             except Exception as e:
                 print("show window:", e, flush=True)
     threading.Thread(target=loop, daemon=True).start()
-
-
-def installer_mutex():
-    """Windows: lets the installer see that the app, or a check, is running (AppMutex in LodaTracker.iss)."""
-    if sys.platform == "win32":
-        import ctypes
-        create = ctypes.WinDLL("kernel32").CreateMutexW
-        create.restype = ctypes.c_void_p
-        _held.append(create(None, False, "LodaTracker"))
