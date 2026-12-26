@@ -1,0 +1,1071 @@
+/* Loda Tracker UI. Plain JS, talks to Python through window.pywebview.api */
+"use strict";
+
+const $app = document.getElementById("app");
+const $overlay = document.getElementById("overlay");
+let api = null;
+
+const S = {
+  route: "orders",
+  view: null,          // data from get_view()
+  filter: { stage: "all", tag: "", search: "", sort: "updated" },
+  check: { running: false, lines: [], ok: null },
+  checkShown: false,
+  phone: { open: false, opening: false },
+  errors: [],
+  errorSel: null,
+  errorDetail: null,
+  setup: { step: 1, status: null, progress: null, accepted: false, phoneOpened: false, firstCheck: null },
+};
+
+const STEP_NAMES = [
+  "Chinese warehouse receipt", "QC inspection and storage", "Sent to overseas warehouse",
+  "Declare at customs", "Customs release", "Expected to arrive in Cambodia",
+  "Arrived at the terminal", "Load and send to", "Overseas warehouse receipt",
+  "Self pickup", "Customer has receipt",
+];
+const STAGE_ORDER = ["china", "transit", "arrived", "ready", "picked", "missing", "unchecked"];
+const GROUPS = { moving: ["china", "transit"], waiting: ["arrived", "ready"] };
+const TAG_PALETTE = [
+  "#e5484d", "#f76b15", "#ffb224", "#e2c044", "#a3c94a", "#4cc38a", "#12a594", "#05a2c2",
+  "#3e9ff0", "#3e63dd", "#6e56cf", "#8e4ec6", "#ab4aba", "#d6409f", "#e93d82", "#ff7f7f",
+  "#c2864a", "#978365", "#6b8e23", "#d4a017", "#7fa7ff", "#8b8d98",
+];
+function tagColor(t) {
+  const custom = S.view && S.view.settings.tag_colors && S.view.settings.tag_colors[t];
+  if (custom) return custom;
+  let n = 0;
+  for (const ch of t.toLowerCase()) n = (n * 31 + ch.codePointAt(0)) >>> 0;
+  return TAG_PALETTE[n % TAG_PALETTE.length];
+}
+function tagChip(t, extra = "") { return `<span class="tag" style="--tc:${tagColor(t)}" ${extra}>${esc(t)}</span>`; }
+
+/* ---------- helpers ---------- */
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const h = (strings, ...vals) => strings.reduce((a, s, i) => a + s + (i < vals.length ? vals[i] : ""), "");
+
+function parseTime(t) {
+  if (!t) return null;
+  const d = new Date(t.replace(" ", "T"));
+  return isNaN(d) ? null : d;
+}
+function ago(t) {
+  const d = parseTime(t);
+  if (!d) return "";
+  const s = (Date.now() - d) / 1000;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  const days = Math.floor(s / 86400);
+  return days === 1 ? "yesterday" : `${days} days ago`;
+}
+function fmt(t, withTime = true) {
+  const d = parseTime(t);
+  if (!d) return "";
+  const date = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return withTime ? `${date}, ${d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}` : date;
+}
+function stageLabel(st) { return (S.view && S.view.stages[st]) || st; }
+
+/* ---------- boot ---------- */
+function applyTheme(t) { document.documentElement.dataset.theme = t === "light" ? "light" : "dark"; }
+window.addEventListener("pywebviewready", async () => {
+  api = window.pywebview.api;
+  const b = await api.boot();
+  S.platform = b.platform;
+  applyTheme(b.theme);
+  if (!b.setup_done) {
+    S.route = "setup";
+    await refreshSetupStatus();
+  } else {
+    await loadView();
+    restoreCheck();
+    S.phone = await api.phone_state();
+    if (S.phone.open) watchPhone();
+  }
+  render();
+});
+
+async function loadView() {
+  S.view = await api.get_view();
+  S.filter = Object.assign({ stage: "all", tag: "", search: "", sort: "updated" }, S.view.settings.filter || {});
+  S.errors = await api.list_errors();
+}
+
+async function restoreCheck() {
+  const c = await api.check_progress();
+  if (c.running) { S.check = c; S.checkShown = true; pollCheck(); }
+}
+
+/* ---------- top-level render ---------- */
+const CHROME = new URLSearchParams(location.search).get("chrome") || "";
+document.documentElement.dataset.chrome = CHROME;
+
+/* window buttons: Windows draws its own; the Mac keeps its native traffic lights in our top bar */
+function winControls() {
+  if (CHROME !== "win") return "";
+  return `<div class="winctl">
+    <button data-win="min" title="Minimise"><svg width="10" height="10"><path d="M0 5h10" stroke="currentColor"/></svg></button>
+    <button data-win="max" title="Maximise"><svg width="10" height="10"><rect x=".5" y=".5" width="9" height="9" fill="none" stroke="currentColor"/></svg></button>
+    <button data-win="close" class="x" title="Close"><svg width="10" height="10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor"/></svg></button>
+  </div>`;
+}
+function bindWinControls() {
+  $app.querySelectorAll("[data-win]").forEach((b) => (b.onclick = () => {
+    const a = b.dataset.win;
+    if (a === "min") api.win_minimize();
+    else if (a === "max") api.win_toggle_max();
+    else api.win_close();
+  }));
+  $app.querySelectorAll(".pywebview-drag-region").forEach((el) => (el.ondblclick = (e) => {
+    if (CHROME === "win" && e.target === el) api.win_toggle_max();
+  }));
+}
+// Windows: borderless windows have no edges to drag, so add our own resize handles
+if (CHROME === "win") {
+  for (const ax of ["x", "y", "xy"]) {
+    const g = document.createElement("div");
+    g.className = "resize-" + ax;
+    g.onmousedown = (ev) => {
+      ev.preventDefault();
+      const sx = ev.screenX, sy = ev.screenY, w = window.outerWidth, h = window.outerHeight;
+      let busy = false, want = null;
+      const send = async () => {
+        if (busy || !want) return;
+        busy = true; const s = want; want = null;
+        await api.win_resize(s[0], s[1]); busy = false; send();
+      };
+      const move = (e) => {
+        want = [ax.includes("x") ? w + e.screenX - sx : w, ax.includes("y") ? h + e.screenY - sy : h];
+        send();
+      };
+      const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
+      window.addEventListener("mousemove", move);
+      window.addEventListener("mouseup", up);
+    };
+    document.body.appendChild(g);
+  }
+}
+
+function render() {
+  if (S.route === "setup") return renderSetup();
+  const v = S.view;
+  const errCount = S.errors.filter((e) => e.kind === "failed" && !e.seen).length;
+  const last = v.last_run;
+  const lastTxt = v.checked_at
+    ? h`<b>Checked ${esc(ago(v.checked_at))}</b><br>${esc(fmt(v.checked_at))}`
+    : `<b>Not checked yet</b>`;
+  const lastDot = last ? (last.ok ? "var(--st-ready)" : "var(--danger)") : "var(--faint)";
+  $app.innerHTML = h`
+    <header class="topbar pywebview-drag-region">
+      <div class="brand pywebview-drag-region"><span class="brand-mark"></span>Loda Tracker</div>
+      <nav class="nav">
+        <button data-route="orders" class="${S.route === "orders" ? "on" : ""}">Orders</button>
+        <button data-route="errors" class="${S.route === "errors" ? "on" : ""}">Errors${errCount ? `<span class="count">${errCount}</span>` : ""}</button>
+        <button data-route="settings" class="${S.route === "settings" ? "on" : ""}">Settings</button>
+      </nav>
+      <div class="spacer pywebview-drag-region"></div>
+      <div class="last-check"><span class="dot" style="background:${lastDot}"></span>${lastTxt}</div>
+      ${nextCheckBox()}
+      <button class="btn" id="addOrder">Add order</button>
+      <button class="btn primary" id="checkNow" ${S.check.running ? "disabled" : ""}>${S.check.running ? "Checking…" : "Check now"}</button>
+      ${winControls()}
+    </header>
+    <main>
+      ${(S.phone || {}).runaway && !S.check.running ? h`<div class="runaway"><div class="txt">
+        <b>The phone is running in the background, but no check is.</b>
+        <div class="muted" style="font-size:12.5px">It was probably left behind when the app closed during a check. It uses memory and blocks the next check.</div></div>
+        <button class="btn primary" id="forceClose">Force close the phone</button></div>` : ""}
+      ${S.checkShown ? renderCheckbar() : ""}
+      ${S.route === "orders" ? renderOrders() : S.route === "errors" ? renderErrors() : renderSettings()}
+    </main>`;
+  bindCommon();
+  bindWinControls();
+  bindPhoneControls();
+  if (S.route === "orders") bindOrders();
+  if (S.route === "errors") bindErrors();
+  if (S.route === "settings") bindSettings();
+}
+
+function bindCommon() {
+  const fc = document.getElementById("forceClose");
+  if (fc) fc.onclick = async () => {
+    fc.disabled = true; fc.textContent = "Closing…";
+    const r = await api.force_close_phone();
+    if (r.error) alert(r.error);
+    S.phone = await api.phone_state(); render();
+  };
+  $app.querySelectorAll("[data-route]").forEach((b) => (b.onclick = async () => {
+    S.route = b.dataset.route;
+    if (S.route === "errors") {
+      S.errors = await api.list_errors();
+      render();
+      await api.mark_errors_seen();
+      S.errors = S.errors.map((e) => Object.assign({}, e, { seen: true }));
+      return;
+    }
+    render();
+  }));
+  const ao = document.getElementById("addOrder");
+  if (ao) ao.onclick = () => { if (S.route !== "orders") { S.route = "orders"; render(); } openEditor(null); };
+  const cn = document.getElementById("checkNow");
+  if (cn) cn.onclick = () => startCheck(false);
+  const cl = document.getElementById("closeCheck");
+  if (cl) cl.onclick = () => { S.checkShown = false; render(); };
+  const lg = document.getElementById("checkLog");
+  if (lg) lg.scrollTop = lg.scrollHeight;
+}
+
+/* ---------- schedule: countdown and watching for scheduled checks ---------- */
+function fmtClock(hm) {
+  const [hh, mm] = hm.split(":").map(Number);
+  return new Date(2000, 0, 1, hh, mm).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+function pad2(n) { return String(n).padStart(2, "0"); }
+function countdownText() {
+  const sc = S.view && S.view.schedule;
+  if (!sc || !sc.next_at) return null;
+  let s = Math.max(0, Math.floor((new Date(sc.next_at) - Date.now()) / 1000));
+  const h = Math.floor(s / 3600); s -= h * 3600;
+  const m = Math.floor(s / 60); s -= m * 60;
+  return `${pad2(h)}:${pad2(m)}:${pad2(s)}`;
+}
+function nextCheckBox() {
+  const sc = S.view && S.view.schedule;
+  if (!sc || !sc.times.length) {
+    return h`<button class="next-check off" data-route="settings" title="Set check times in Settings">
+      <span class="lbl">Auto check</span><span class="val">Off</span></button>`;
+  }
+  if (S.check.running) {
+    return h`<div class="next-check"><span class="lbl">Next check</span><span class="val">Checking now</span></div>`;
+  }
+  const at = new Date(sc.next_at);
+  return h`<div class="next-check" title="Next check at ${esc(at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}">
+    <span class="lbl">Next check in</span><span class="val mono" id="countdown">${countdownText()}</span></div>`;
+}
+let _lastTick = 0;
+setInterval(async () => {
+  if (!S.view || S.route === "setup") return;
+  const el = document.getElementById("countdown");
+  const txt = countdownText();
+  if (el && txt) el.textContent = txt;
+  // when the countdown runs out (or every 20 s) ask the app whether a scheduled check has started
+  const due = S.view.schedule && S.view.schedule.next_at && new Date(S.view.schedule.next_at) <= Date.now();
+  if (Date.now() - _lastTick > (due ? 3000 : 20000)) {
+    _lastTick = Date.now();
+    const c = await api.check_progress();
+    const ps = await api.phone_state();
+    if (!!ps.runaway !== !!(S.phone || {}).runaway) { S.phone = ps; render(); }
+    if (c.running && !S.check.running) {
+      S.check = c; S.checkShown = true; render(); pollCheck();
+    } else if (due && !c.running) {
+      S.view.schedule = await api.schedule_info(); render();
+    }
+  }
+}, 1000);
+
+/* ---------- running a check ---------- */
+async function startCheck(test) {
+  await api.run_check(!!test);
+  S.check = { running: true, lines: [], ok: null };
+  S.checkShown = true;
+  render();
+  pollCheck();
+}
+function pollCheck() {
+  const t = setInterval(async () => {
+    const c = await api.check_progress();
+    S.check = c;
+    if (!c.running) {
+      clearInterval(t);
+      if (S.route === "setup") { S.setup.firstCheck = c; return renderSetup(); }
+      await loadView();
+    }
+    if (S.route !== "setup") render(); else renderSetup();
+  }, 1000);
+}
+
+function stepLine(lines) {
+  const steps = lines.filter((l) => /STEP \d+:/.test(l));
+  const last = steps[steps.length - 1] || "";
+  const m = last.match(/STEP (\d+): (.*?)\s+\(expecting/);
+  return m ? `Step ${m[1]} · ${m[2]}` : "Starting the phone";
+}
+
+function renderCheckbar() {
+  const c = S.check;
+  const cls = c.running ? "" : c.ok ? "ok" : "fail";
+  let head;
+  if (c.running) {
+    head = h`<span class="spinner"></span><span class="title">Checking Loda</span><span class="muted">${esc(stepLine(c.lines))}</span>`;
+  } else if (c.ok) {
+    const res = c.lines.filter((l) => /\[(NEW|CHANGED)\]/.test(l)).length;
+    head = h`<span class="dot" style="background:var(--st-ready)"></span><span class="title">Check finished</span>
+      <span class="muted">${res ? `${res} package${res > 1 ? "s" : ""} new or changed` : "No changes since the last check"}</span>`;
+  } else {
+    const reason = (c.lines.find((l) => l.startsWith("RUN FAILED")) || "").replace(/^RUN FAILED /, "");
+    head = h`<span class="dot" style="background:var(--danger)"></span><span class="title">Check stopped</span>
+      <span class="muted">${esc(reason || "see Errors for details")}</span>`;
+  }
+  return h`<div class="checkbar ${cls}">
+    <div class="checkbar-head">${head}<span class="spacer"></span>
+      ${!c.running && !c.ok ? `<button class="btn small" data-route="errors">View error</button>` : ""}
+      ${!c.running ? `<button class="btn ghost small" id="closeCheck">Dismiss</button>` : ""}
+    </div>
+    <div class="checkbar-log" id="checkLog">${esc(c.lines.filter((l) => !/screenshot \d/.test(l)).slice(-60).join("\n"))}</div>
+  </div>`;
+}
+
+/* ---------- orders ---------- */
+function filtered() {
+  const f = S.filter;
+  const q = f.search.trim().toLowerCase();
+  let items = S.view.items.filter((i) => {
+    if (f.stage !== "all") {
+      const allowed = GROUPS[f.stage] || [f.stage];
+      if (!allowed.includes(i.stage)) return false;
+    }
+    if (f.tag && !i.tags.includes(f.tag)) return false;
+    if (q && !(`${i.name} ${i.no} ${i.tags.join(" ")}`.toLowerCase().includes(q))) return false;
+    return true;
+  });
+  const by = {
+    updated: (a, b) => (b.changed_at || b.added || "").localeCompare(a.changed_at || a.added || ""),
+    name: (a, b) => (a.name || "~" + a.no).localeCompare(b.name || "~" + b.no),
+    progress: (a, b) => STAGE_ORDER.indexOf(a.stage) - STAGE_ORDER.indexOf(b.stage) || b.step - a.step,
+    added: (a, b) => (b.added || "").localeCompare(a.added || ""),
+  }[f.sort] || (() => 0);
+  return items.sort(by);
+}
+
+function renderOrders() {
+  const v = S.view, c = v.counts, f = S.filter;
+  const total = v.items.length;
+  const card = (key, label, num, sub, color) => h`
+    <button class="stat ${f.stage === key ? "on" : ""}" data-stage="${key}">
+      <div class="label">${color ? `<span class="dot" style="background:${color}"></span>` : ""}${label}</div>
+      <div class="num">${num}</div><div class="sub">${sub}</div>
+    </button>`;
+  const segs = [["all", "All"], ["china", "In China"], ["transit", "On the way"], ["arrived", "Arrived"],
+    ["ready", "Ready"], ["picked", "Picked up"]];
+  if (c.missing) segs.push(["missing", "Not in Loda"]);
+  if (c.unchecked) segs.push(["unchecked", "Not checked"]);
+  const items = filtered();
+
+  return h`
+    <section class="stats">
+      ${card("all", "Tracked", total, `${v.tags.length} tag${v.tags.length === 1 ? "" : "s"} in use`)}
+      ${card("moving", "On the way", c.china + c.transit, `${c.china} still in China`, "var(--st-transit)")}
+      ${card("waiting", "Arrived, not picked up", c.arrived + c.ready, `${c.ready} ready for pickup`, "var(--st-ready)")}
+      ${card("picked", "Picked up", c.picked, "done", "var(--st-picked)")}
+      ${card("missing", "Not in Loda", c.missing, c.missing ? "check the numbers" : "all found", c.missing ? "var(--st-missing)" : "")}
+    </section>
+
+    <section class="toolbar">
+      <div class="seg">${segs.map(([k, l]) => `<button data-stage="${k}" class="${f.stage === k ? "on" : ""}">${l}</button>`).join("")}</div>
+      <select class="input" id="tagFilter">
+        <option value="">All tags</option>
+        ${v.tags.map((t) => `<option ${f.tag === t ? "selected" : ""}>${esc(t)}</option>`).join("")}
+      </select>
+      <select class="input" id="sortSel">
+        ${[["updated", "Recently changed"], ["progress", "By progress"], ["name", "By name"], ["added", "Recently added"]]
+          .map(([k, l]) => `<option value="${k}" ${f.sort === k ? "selected" : ""}>${l}</option>`).join("")}
+      </select>
+      <input class="input search" id="search" placeholder="Search name, number, tag" value="${esc(f.search)}">
+    </section>
+
+    <section class="list">
+      <div class="row head"><div>Order</div><div>Stage</div><div>Latest update</div><div style="text-align:right">Changed</div></div>
+      ${items.length ? items.map(renderRow).join("") : emptyState(total)}
+    </section>`;
+}
+
+function emptyState(total) {
+  if (!total) return `<div class="empty"><b>No orders yet</b>Run a check to pull in your Loda packages, or add one by its tracking number.</div>`;
+  return `<div class="empty"><b>Nothing matches this filter</b>Try another stage or tag.</div>`;
+}
+
+function stepsBar(i) {
+  let out = "";
+  for (let n = 1; n <= i.steps_total; n++) out += `<i class="${n <= i.step ? "bg-" + i.stage : ""}"></i>`;
+  return `<div class="steps">${out}</div>`;
+}
+
+function renderRow(i) {
+  const latest = i.latest;
+  let ev;
+  if (i.pickup_notice) {
+    ev = h`<div class="what">Pickup at ${esc(i.pickup_notice.place)}</div>
+      <div class="when">Loda pickup message · ${esc(fmt(i.pickup_notice.time))}</div>`;
+  } else if (latest) {
+    ev = h`<div class="what">${esc(latest.event)}${latest.place ? ` <span class="faint">· ${esc(latest.place)}</span>` : ""}</div>
+      <div class="when">${esc(fmt(latest.time))}${i.eta ? ` · ETA ${esc(fmt(i.eta, false))}` : ""}</div>`;
+  } else if (i.stage === "missing") {
+    ev = `<div class="what muted">Not found in your Loda packages</div><div class="when">Check the tracking number</div>`;
+  } else {
+    ev = `<div class="what muted">Waiting for the first check</div>`;
+  }
+  return h`<div class="row" data-no="${esc(i.no)}">
+    <div style="min-width:0">
+      <div class="name ${i.name ? "" : "unnamed"}">${esc(i.name || "Unnamed package")}</div>
+      <div class="sub-no mono">${esc(i.no)}</div>
+      ${i.tags.length ? `<div class="tags">${i.tags.map((t) => tagChip(t)).join("")}</div>` : ""}
+    </div>
+    <div>
+      <span class="pill p-${i.stage}">${esc(stageLabel(i.stage))}</span>
+      ${i.step && !i.pickup_notice ? stepsBar(i) : ""}
+    </div>
+    <div class="event">${ev}</div>
+    <div class="updated">${esc(ago(i.changed_at || i.added))}</div>
+  </div>`;
+}
+
+function saveFilter() { api.save_filter(S.filter); }
+
+function bindOrders() {
+  $app.querySelectorAll("[data-stage]").forEach((b) => (b.onclick = () => {
+    S.filter.stage = b.dataset.stage; saveFilter(); render();
+  }));
+  document.getElementById("tagFilter").onchange = (e) => { S.filter.tag = e.target.value; saveFilter(); render(); };
+  document.getElementById("sortSel").onchange = (e) => { S.filter.sort = e.target.value; saveFilter(); render(); };
+  const s = document.getElementById("search");
+  s.oninput = (e) => {
+    S.filter.search = e.target.value;
+    clearTimeout(s._t);
+    s._t = setTimeout(() => {
+      saveFilter();
+      const pos = e.target.selectionStart;
+      render();
+      const n = document.getElementById("search");
+      n.focus(); n.setSelectionRange(pos, pos);
+    }, 180);
+  };
+  $app.querySelectorAll(".row[data-no]").forEach((r) => (r.onclick = () => openDrawer(r.dataset.no)));
+}
+
+/* ---------- order drawer ---------- */
+function closeOverlay() { $overlay.innerHTML = ""; }
+
+function openDrawer(no) {
+  const i = S.view.items.find((x) => x.no === no);
+  if (!i) return;
+  const tl = i.timeline || [];
+  const now = new Date();
+  const real = tl.filter((e) => !e.event.startsWith("Expected") && parseTime(e.time) <= now);
+  const current = real[real.length - 1];
+  let rows = tl.map((e) => {
+    const est = e.event.startsWith("Expected");
+    const cls = est ? "estimate" : e === current && !i.pickup_notice ? "current" : "done";
+    return h`<li class="${cls}"><div class="t-what">${esc(e.event)}${est ? " (estimate)" : ""}</div>
+      <div class="t-when">${esc(fmt(e.time))}</div>${e.place ? `<div class="t-where">${esc(e.place)}</div>` : ""}</li>`;
+  }).join("");
+  if (i.pickup_notice) {
+    rows += h`<li class="current pickup"><div class="t-what">Loda sent a pickup message</div>
+      <div class="t-when">${esc(fmt(i.pickup_notice.time))}</div>
+      <div class="t-where">${esc(i.pickup_notice.place)} · Box ${esc(i.pickup_notice.box)}</div></li>`;
+  }
+  if (tl.length || i.pickup_notice) {
+    const next = i.pickup_notice ? STEP_NAMES.indexOf("Self pickup") : tl.length;
+    rows += STEP_NAMES.slice(next).map((n) => `<li class="estimate faint"><div class="t-what">${esc(n)}</div></li>`).join("");
+  }
+
+  $overlay.innerHTML = h`<div class="scrim" id="scrim"></div>
+    <aside class="drawer">
+      <div class="drawer-head">
+        <h2>${esc(i.name || "Unnamed package")}</h2>
+        <div class="mono faint selectable">${esc(i.no)}</div>
+      </div>
+      <div class="drawer-body">
+        <dl class="meta">
+          <dt>Stage</dt><dd><span class="pill p-${i.stage}">${esc(stageLabel(i.stage))}</span>${i.step && !i.pickup_notice ? ` <span class="muted">step ${i.step} of ${i.steps_total}</span>` : ""}</dd>
+          ${i.pickup_notice ? h`<dt>Pickup location</dt><dd><b>${esc(i.pickup_notice.place)}</b></dd>
+            <dt>Pickup message</dt><dd>${esc(fmt(i.pickup_notice.time))}</dd>` : ""}
+          ${i.state ? `<dt>Loda status</dt><dd>${esc(i.state)}</dd>` : ""}
+          ${i.eta ? `<dt>Expected</dt><dd>${esc(fmt(i.eta, false))}</dd>` : ""}
+          ${i.shipment ? `<dt>Shipment</dt><dd class="mono selectable">${esc(i.shipment)}</dd>` : ""}
+          ${i.changed_at ? `<dt>Last change</dt><dd>${esc(fmt(i.changed_at))}</dd>` : ""}
+        </dl>
+        <div class="section-title">Details</div>
+        ${editorFields(i)}
+        <div class="section-title">Tracking</div>
+        ${tl.length || i.pickup_notice ? `<ul class="timeline">${rows}</ul>` : `<p class="muted">No tracking yet${i.stage === "missing" ? ": this number wasn't in your Loda packages at the last check." : "."}</p>`}
+      </div>
+      <div class="drawer-foot">
+        <button class="btn danger" id="del">Remove</button>
+        <span class="spacer"></span>
+        <span class="error-text" id="formErr"></span>
+        <button class="btn" id="cancel">Close</button>
+        <button class="btn primary" id="save">Save</button>
+      </div>
+    </aside>`;
+  bindEditor(i);
+  document.getElementById("scrim").onclick = closeOverlay;
+  document.getElementById("cancel").onclick = closeOverlay;
+  document.getElementById("del").onclick = async () => {
+    if (!confirm(`Remove ${i.name || i.no} from your list?\n\nIf it is still in Loda it will come back as unnamed at the next check.`)) return;
+    await api.delete_order(i.no); closeOverlay(); await loadView(); render();
+  };
+}
+
+function editorFields(i) {
+  return h`
+    <label class="field"><span>Name</span><input class="input" id="fName" value="${esc(i ? i.name : "")}" placeholder="What's in this package?"></label>
+    <label class="field"><span>Tracking number</span><input class="input mono" id="fNo" value="${esc(i ? i.no : "")}" placeholder="e.g. 79000000000000"></label>
+    <div class="field"><span>Tags</span>
+      <div class="taginput" id="tagBox"><input id="tagIn" placeholder="Add a tag, press Enter" list="tagList"></div>
+      <datalist id="tagList">${S.view.tags.map((t) => `<option value="${esc(t)}">`).join("")}</datalist>
+      <div class="hint">Click a tag to remove it.</div>
+    </div>`;
+}
+
+function bindEditor(i) {
+  let tags = i ? [...i.tags] : [];
+  const box = document.getElementById("tagBox"), inp = document.getElementById("tagIn");
+  const draw = () => {
+    box.querySelectorAll(".tag").forEach((t) => t.remove());
+    tags.forEach((t, n) => {
+      const el = document.createElement("span");
+      el.className = "tag"; el.textContent = t; el.title = "Remove";
+      el.style.setProperty("--tc", tagColor(t));
+      el.onclick = () => { tags.splice(n, 1); draw(); };
+      box.insertBefore(el, inp);
+    });
+  };
+  const add = () => {
+    const v = inp.value.trim().replace(/,$/, "");
+    if (v && !tags.includes(v)) tags.push(v);
+    inp.value = ""; draw();
+  };
+  inp.onkeydown = (e) => {
+    if (e.key === "Enter" || e.key === ",") { e.preventDefault(); add(); }
+    if (e.key === "Backspace" && !inp.value && tags.length) { tags.pop(); draw(); }
+  };
+  inp.onchange = add;
+  box.onclick = (e) => { if (e.target === box) inp.focus(); };
+  draw();
+  document.getElementById("save").onclick = async () => {
+    add();
+    const no = document.getElementById("fNo").value.trim();
+    const name = document.getElementById("fName").value;
+    if (!no) { document.getElementById("formErr").textContent = "Enter a tracking number."; return; }
+    const r = await api.save_order(no, name, tags, i ? i.no : null);
+    if (r.error) { document.getElementById("formErr").textContent = r.error; return; }
+    closeOverlay(); await loadView(); render();
+  };
+}
+
+function openEditor() {
+  $overlay.innerHTML = h`<div class="scrim" id="scrim"></div>
+    <div class="modal">
+      <h2>Add an order</h2>
+      <div class="body">
+        ${editorFields(null)}
+        <div class="hint" style="margin-top:-6px">Use the number shown as "NO:" on the package in Loda's Consolidation Packages.
+          It will be filled in at the next check.</div>
+      </div>
+      <div class="foot"><span class="error-text" id="formErr" style="flex:1;align-self:center"></span>
+        <button class="btn" id="cancel">Cancel</button><button class="btn primary" id="save">Add order</button></div>
+    </div>`;
+  bindEditor(null);
+  document.getElementById("scrim").onclick = closeOverlay;
+  document.getElementById("cancel").onclick = closeOverlay;
+  setTimeout(() => document.getElementById("fName").focus(), 0);
+}
+
+/* ---------- errors ---------- */
+function renderErrors() {
+  if (!S.errors.length) {
+    return `<h1 class="page-title">Errors</h1><div class="list"><div class="empty"><b>No failed checks</b>When a check stops on something unexpected, its report and screenshots show up here.</div></div>`;
+  }
+  const d = S.errorDetail;
+  return h`<div style="display:flex;align-items:center;gap:10px"><h1 class="page-title" style="flex:1">Errors</h1>
+      <button class="btn ghost" id="removeAllErr">Remove all</button></div>
+    <div class="errors">
+      <div class="err-list">${S.errors.map((e) => h`
+        <div class="err-item ${S.errorSel === e.id ? "on" : ""}" data-err="${esc(e.id)}">
+          <div class="when">${esc(fmt(e.at))}
+            <span class="err-kind ${e.kind}">${e.kind === "recovered" ? "Fixed by retry" : "Failed"}</span>${e.seen ? "" : `<span class="err-new">new</span>`}</div>
+          <div class="why">${esc(e.reason)}</div>
+        </div>`).join("")}</div>
+      <div class="err-detail">${d ? h`
+        <div style="display:flex;gap:12px;align-items:flex-start">
+          <div style="flex:1"><h2>${esc((S.errors.find((e) => e.id === d.id) || {}).reason || "Check stopped")}</h2>
+            <div class="muted" style="font-size:12.5px">Stopped at ${esc((S.errors.find((e) => e.id === d.id) || {}).step)}</div>
+            ${(S.errors.find((e) => e.id === d.id) || {}).kind === "recovered"
+              ? `<div class="muted" style="font-size:12.5px;margin-top:4px">This try failed, but the retry after it worked, so nothing was missed.</div>` : ""}</div>
+          <button class="btn" id="exportErr">Export as zip</button>
+          <button class="btn ghost" id="removeErr">Remove</button>
+        </div>
+        <div class="note" style="margin-top:12px">
+          <b>Fix it in the phone</b>
+          <div class="muted" style="font-size:12.5px;margin:4px 0 8px">${/unrecognised screen/.test(d.report)
+            ? "It stopped on a screen it doesn't know, often a pop-up or warning in Loda. Open the phone, close it with its <b>X</b>, make sure you're still logged in, then close the phone and check again. If it keeps happening, export this error and send it over."
+            : "Opens the phone with Loda, so you can look at what happened, log in again or close a pop-up. Then close the phone and check again."}</div>
+          ${phoneControls(true)}
+        </div>
+        <div class="section-title">Screenshots (taken before each tap, last one shows where it stopped)</div>
+        <div class="shots">${d.shots.map((s, n) => h`<div class="shot" data-shot="${n}"><img src="${s.data}"><div class="cap">${esc(s.name.replace(".png", ""))}</div></div>`).join("")}</div>
+        <div class="section-title">Report</div>
+        <pre class="report">${esc(d.report)}</pre>
+        <div class="hint" style="margin-top:10px">The export holds these screenshots and logs. Screenshots of the login page show your phone number.</div>
+        <div class="error-text" id="expMsg" style="color:var(--muted);margin-top:6px"></div>`
+        : `<div class="muted">Select an error to see what happened.</div>`}</div>
+    </div>`;
+}
+
+/* ---------- the phone, opened by the user ---------- */
+function phoneControls(withCheck) {
+  const p = S.phone || {};
+  const busy = p.opening;
+  const isOpen = p.open && (p.running || p.opening);
+  return h`<div class="actions phone-ctl">
+    <button class="btn ${isOpen ? "" : "primary"}" data-phone-open ${busy || S.check.running ? "disabled" : ""}>${isOpen ? "Reopen the phone" : "Open the phone"}</button>
+    ${isOpen ? `<button class="btn" data-phone-close>Close the phone</button>` : ""}
+    ${withCheck ? `<button class="btn ${isOpen ? "primary" : ""}" data-phone-check ${S.check.running ? "disabled" : ""}>Check again</button>` : ""}
+    <span class="muted" style="font-size:12px">${busy ? "Opening the phone… (about a minute), then Loda opens in it"
+      : isOpen ? "Phone is open. Scheduled checks wait until you close it."
+      : p.error ? esc("Couldn't open the phone: " + p.error) : ""}</span>
+  </div>`;
+}
+
+let _phonePoll = null;
+function watchPhone() {
+  clearTimeout(_phonePoll);
+  const tick = async () => {
+    S.phone = await api.phone_state();
+    if (S.route !== "setup") render();
+    if (S.phone.opening || S.phone.open) _phonePoll = setTimeout(tick, 3000);
+  };
+  tick();
+}
+
+function bindPhoneControls() {
+  $app.querySelectorAll("[data-phone-open]").forEach((b) => (b.onclick = async () => {
+    const r = await api.open_phone(true);
+    if (r.error) { S.phone = Object.assign({}, S.phone, { error: r.error }); return render(); }
+    S.phone = Object.assign({}, S.phone, { opening: true, open: true, error: null });
+    render(); watchPhone();
+  }));
+  $app.querySelectorAll("[data-phone-close]").forEach((b) => (b.onclick = async () => {
+    await api.close_phone();
+    S.phone = { open: false, opening: false }; render();
+  }));
+  $app.querySelectorAll("[data-phone-check]").forEach((b) => (b.onclick = () => {
+    S.phone = { open: false, opening: false };
+    startCheck(false);
+  }));
+}
+
+function bindErrors() {
+  $app.querySelectorAll("[data-err]").forEach((el) => (el.onclick = async () => {
+    S.errorSel = el.dataset.err;
+    S.errorDetail = await api.get_error(S.errorSel);
+    render();
+  }));
+  $app.querySelectorAll("[data-shot]").forEach((el) => (el.onclick = () => {
+    const s = S.errorDetail.shots[+el.dataset.shot];
+    $overlay.innerHTML = `<div class="lightbox" id="lb"><img src="${s.data}"></div>`;
+    document.getElementById("lb").onclick = closeOverlay;
+  }));
+  const ex = document.getElementById("exportErr");
+  if (ex) ex.onclick = async () => {
+    const r = await api.export_error(S.errorSel);
+    if (r.ok) document.getElementById("expMsg").textContent = `Saved to ${r.path}`;
+  };
+  const removeIds = async (ids, what) => {
+    if (!confirm(`Remove ${what}? Its screenshots and report are deleted.`)) return;
+    await api.remove_errors(ids);
+    S.errors = await api.list_errors();
+    S.errorSel = null; S.errorDetail = null;
+    render();
+  };
+  const rm = document.getElementById("removeErr");
+  if (rm) rm.onclick = () => removeIds([S.errorSel], "this error");
+  const ra = document.getElementById("removeAllErr");
+  if (ra) ra.onclick = () => removeIds(S.errors.map((e) => e.id), `all ${S.errors.length} errors`);
+  if (!S.errorSel && S.errors.length) {
+    S.errorSel = S.errors[0].id;
+    api.get_error(S.errorSel).then((d) => { S.errorDetail = d; render(); });
+  }
+}
+
+/* ---------- settings ---------- */
+function renderSettings() {
+  const sched = S.view.schedule || { times: [], open_at_login: false };
+  const theme = S.view.settings.theme || "dark";
+  return h`<h1 class="page-title">Settings</h1>
+    <div class="panel">
+      <div class="panel-row"><div class="txt"><b>Appearance</b><span>Dark is the default.</span></div>
+        <div class="seg" id="themeSeg">
+          <button data-theme-set="dark" class="${theme === "dark" ? "on" : ""}">Dark</button>
+          <button data-theme-set="light" class="${theme === "light" ? "on" : ""}">Light</button>
+        </div></div>
+    </div>
+    <div class="panel">
+      <div class="panel-row"><div class="txt"><b>Tag colours</b><span>${S.view.tags.length ? "Click a tag to change its colour." : "Tags you add to orders appear here."}</span></div></div>
+      ${S.view.tags.map((t) => h`
+        <div class="panel-row tagrow">
+          <div class="txt">${tagChip(t, `data-tagedit="${esc(t)}" style="--tc:${tagColor(t)};cursor:pointer"`)}</div>
+          ${S.editTag === t ? h`<div class="swatches">
+            ${TAG_PALETTE.map((c) => `<button class="sw ${tagColor(t) === c ? "on" : ""}" style="background:${c}" data-sw="${c}" title="${c}"></button>`).join("")}
+            <label class="sw custom" title="Custom colour"><input type="color" id="swCustom" value="${tagColor(t)}"></label>
+            <button class="btn ghost small" id="swReset">Auto</button>
+          </div>` : `<span class="faint mono" style="font-size:11px">${esc(tagColor(t))}</span>`}
+        </div>`).join("")}
+    </div>
+    <div class="panel">
+      <div class="panel-row"><div class="txt"><b>Check times</b>
+        <span>Loda Tracker checks at these times every day. If the computer was off or asleep at a check time,
+        it runs one check as soon as it's back, to catch up.</span></div></div>
+      <div class="panel-row sched">
+        <div class="times">
+          ${sched.times.length ? sched.times.map((t) => h`<span class="time-chip">${esc(fmtClock(t))}
+            <button data-rmtime="${esc(t)}" title="Remove">×</button></span>`).join("") : `<span class="faint">No check times yet</span>`}
+        </div>
+        <span class="spacer"></span>
+        <input type="time" class="input" id="newTime" value="07:00" style="width:120px">
+        <button class="btn" id="addTime">Add time</button>
+      </div>
+      <div class="panel-row"><div class="txt"><b>Retries</b>
+        <span>If a scheduled check fails, try again this many times (30 s apart) before it counts as failed.
+          A failure fixed by a retry shows under Errors as "Fixed by retry" and isn't counted.</span></div>
+        <div class="seg" id="retrySeg">${[0, 1, 2, 3].map((n) => `<button data-retries="${n}" class="${(S.view.settings.retries ?? 1) === n ? "on" : ""}">${n}</button>`).join("")}</div></div>
+      <div class="panel-row"><div class="txt"><b>Open at login</b>
+        <span>Starts Loda Tracker minimised when you log in, so check times aren't missed. Checks only run while the app is open.</span></div>
+        <label class="switch"><input type="checkbox" id="atLogin" ${sched.open_at_login ? "checked" : ""}><span></span></label></div>
+    </div>
+    ${renderLogin()}
+    <div class="panel">
+      <div class="panel-row"><div class="txt"><b>Open the phone</b><span>Shows the virtual phone in a window with Loda open: close a pop-up, log in again, or update Loda.</span></div>
+        </div>
+      <div class="panel-row" style="padding-top:0">${phoneControls(false)}</div>
+      <div class="panel-row"><div class="txt"><b>Test the failsafe</b><span>Runs a check that deliberately leaves Loda, to confirm it stops and writes an error report.</span></div>
+        <button class="btn" id="testFail" ${S.check.running ? "disabled" : ""}>Run test</button></div>
+      <div class="panel-row"><div class="txt"><b>Setup</b><span>Go through the first-time setup again.</span></div>
+        <button class="btn" id="rerunSetup">Open setup</button></div>
+      <div class="panel-row"><div class="txt"><b>Data folder</b><span>Orders, results, error reports and logs.</span></div>
+        <button class="btn" id="reveal">Show in ${S.platform === "windows" ? "Explorer" : "Finder"}</button></div>
+    </div>`;
+}
+
+function renderLogin() {
+  const l = S.view.login || {};
+  if (!l.supported) return "";
+  return h`<div class="panel">
+      <div class="panel-row"><div class="txt"><b>Loda login</b>
+        <span>${l.saved ? `Saved for ${esc(l.user)}. ` : ""}If Loda signs you out, checks use this to sign back in.
+        It's encrypted and stays on this PC.</span></div>
+        ${l.saved ? `<button class="btn ghost" id="loginClear">Forget</button>` : ""}
+        <button class="btn" id="loginEdit">${l.saved ? "Change" : "Add login"}</button></div>
+    </div>`;
+}
+
+// in the overlay: Settings itself redraws every second during a check, which would wipe the typing
+function openLogin() {
+  $overlay.innerHTML = h`<div class="scrim" id="scrim"></div>
+    <form class="modal" id="loginForm">
+      <h2>Loda login</h2>
+      <div class="body">
+        <label class="field"><span>Phone number, email or username</span>
+          <input class="input" id="loginUser" autocomplete="off" spellcheck="false" required></label>
+        <label class="field"><span>Password</span>
+          <input class="input" id="loginPass" type="password" autocomplete="off" required></label>
+        <div class="hint">Type them exactly as you do in Loda. They're encrypted and stay on this PC.</div>
+      </div>
+      <div class="foot"><span class="error-text" id="formErr" style="flex:1;align-self:center"></span>
+        <button type="button" class="btn" id="cancel">Cancel</button><button class="btn primary">Save login</button></div>
+    </form>`;
+  document.getElementById("scrim").onclick = closeOverlay;
+  document.getElementById("cancel").onclick = closeOverlay;
+  document.getElementById("loginForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const r = await api.save_login(document.getElementById("loginUser").value, document.getElementById("loginPass").value);
+    if (r.error) { document.getElementById("formErr").textContent = r.error; return; }
+    closeOverlay(); S.view.login = r; render();
+  };
+  setTimeout(() => document.getElementById("loginUser").focus(), 0);
+}
+
+async function setTagColor(t, c) {
+  const tc = Object.assign({}, S.view.settings.tag_colors || {});
+  if (c) tc[t] = c; else delete tc[t];
+  S.view.settings.tag_colors = tc;
+  await api.save_settings({ tag_colors: tc });
+  render();
+}
+
+function bindSettings() {
+  $app.querySelectorAll("[data-retries]").forEach((b) => (b.onclick = async () => {
+    const n = +b.dataset.retries;
+    await api.save_settings({ retries: n });
+    S.view.settings.retries = n; render();
+  }));
+  $app.querySelectorAll("[data-tagedit]").forEach((el) => (el.onclick = () => {
+    S.editTag = S.editTag === el.dataset.tagedit ? null : el.dataset.tagedit; render();
+  }));
+  $app.querySelectorAll("[data-sw]").forEach((el) => (el.onclick = () => setTagColor(S.editTag, el.dataset.sw)));
+  const cu = document.getElementById("swCustom");
+  if (cu) cu.onchange = (e) => setTagColor(S.editTag, e.target.value);
+  const rs = document.getElementById("swReset");
+  if (rs) rs.onclick = () => setTagColor(S.editTag, null);
+  $app.querySelectorAll("[data-theme-set]").forEach((b) => (b.onclick = async () => {
+    const t = b.dataset.themeSet;
+    await api.save_settings({ theme: t });
+    S.view.settings.theme = t;
+    applyTheme(t);
+    render();
+  }));
+  const setTimes = async (times) => { S.view.schedule = await api.set_check_times(times); render(); };
+  document.getElementById("addTime").onclick = () => {
+    const v = document.getElementById("newTime").value;
+    if (v) setTimes(S.view.schedule.times.concat([v]));
+  };
+  $app.querySelectorAll("[data-rmtime]").forEach((b) => (b.onclick = () =>
+    setTimes(S.view.schedule.times.filter((t) => t !== b.dataset.rmtime))));
+  document.getElementById("atLogin").onchange = async (e) => {
+    const r = await api.set_open_at_login(e.target.checked);
+    if (r.error) { alert(r.error); e.target.checked = !e.target.checked; return; }
+    S.view.schedule.open_at_login = r.open_at_login;
+  };
+  const le = document.getElementById("loginEdit");
+  if (le) le.onclick = openLogin;
+  const lc = document.getElementById("loginClear");
+  if (lc) lc.onclick = async () => { S.view.login = await api.clear_login(); render(); };
+  document.getElementById("testFail").onclick = () => startCheck(true);
+  document.getElementById("reveal").onclick = () => api.reveal_data();
+  document.getElementById("rerunSetup").onclick = async () => { S.route = "setup"; S.setup.step = 1; await refreshSetupStatus(); render(); };
+}
+
+/* ---------- first-time setup ---------- */
+async function refreshSetupStatus() {
+  S.setup.status = await api.setup_status();
+}
+
+function virtGuide(s) {
+  const hv = S.setup.hv || {};
+  if (s.hypervisor === null && S.platform === "windows") {
+    return `<div class="note">Checking that this PC can run the virtual phone…</div>`;
+  }
+  if (s.hypervisor !== false) return "";
+  const bios = hv.reason === "bios";
+  return h`<div class="virt">
+    <b>This PC can't run the virtual phone yet</b>
+    <p>The Android emulator needs hardware virtualisation, and it's switched off.</p>
+    ${bios ? h`
+      <div class="virt-step"><span class="n">1</span><div>
+        <b>Turn on virtualisation in the BIOS</b>
+        <p>Windows can't change this itself. Restart into the PC's BIOS/UEFI settings, find the option called
+        <b>Intel Virtualization Technology</b>, <b>VT-x</b>, <b>SVM Mode</b> or <b>AMD-V</b> (usually under
+        Advanced or CPU Configuration), set it to Enabled, then save and exit.</p>
+        <button class="btn small" id="virtFirmware">Restart into BIOS settings</button>
+        <span class="faint" style="font-size:12px">Save your work first. The PC restarts 10 seconds after you approve.</span>
+      </div></div>
+      <div class="virt-step"><span class="n">2</span><div>
+        <b>Then turn on Windows Hypervisor Platform</b>
+        <p>Back in Windows, open Loda Tracker again and use the button that appears here.</p>
+      </div></div>` : h`
+      <div class="virt-step"><span class="n">1</span><div>
+        <b>Turn on Windows Hypervisor Platform</b>
+        <p>Windows asks for permission, then a window turns the feature on (about a minute) and asks to restart.</p>
+        <button class="btn primary small" id="virtEnable">Turn it on</button>
+      </div></div>
+      <div class="virt-step"><span class="n">2</span><div>
+        <b>Restart the PC</b>
+        <p>The feature only starts working after a restart. Answer <b>Y</b> in that window, or restart yourself later.
+        Then open Loda Tracker again; setup continues where it left off.</p>
+      </div></div>`}
+    <div class="actions" style="margin-top:10px">
+      <button class="btn ghost small" id="virtRecheck">Check again</button>
+      ${S.setup.virtMsg ? `<span class="muted" style="font-size:12px">${esc(S.setup.virtMsg)}</span>` : ""}
+    </div>
+  </div>`;
+}
+
+function bindVirt() {
+  const en = document.getElementById("virtEnable");
+  if (en) en.onclick = async () => {
+    const r = await api.enable_hypervisor();
+    S.setup.virtMsg = r.ok ? "Follow the window that opened, then restart the PC." : "Windows' permission prompt was cancelled.";
+    renderSetup();
+  };
+  const fw = document.getElementById("virtFirmware");
+  if (fw) fw.onclick = async () => {
+    const r = await api.restart_to_firmware();
+    S.setup.virtMsg = r.ok ? "Restarting in 10 seconds…" : "Windows' permission prompt was cancelled.";
+    renderSetup();
+  };
+  const rc = document.getElementById("virtRecheck");
+  if (rc) rc.onclick = async () => {
+    S.setup.virtMsg = "Checking…"; renderSetup();
+    S.setup.hv = await api.recheck_hypervisor();
+    waitForVirt();
+  };
+}
+
+// the check runs in the background: ask again until it has an answer
+async function waitForVirt() {
+  for (let i = 0; i < 30; i++) {
+    S.setup.hv = await api.hypervisor();
+    if (S.setup.hv.ok !== null) break;
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  S.setup.virtMsg = S.setup.hv.ok ? "" : S.setup.virtMsg === "Checking…" ? "Still off." : S.setup.virtMsg;
+  await refreshSetupStatus();
+  if (S.route === "setup") renderSetup();
+}
+
+function renderSetup() {
+  const st = S.setup, s = st.status || {};
+  const toolsDone = s.tools_ready && s.phone;
+  if (st.step === 1 && toolsDone) st.step = 2;
+  const p = st.progress;
+  const installing = p && p.running;
+
+  const item = (ok, label) => `<li class="${ok ? "ok" : ""}">${label}${ok ? "" : ' <span class="faint">· to install</span>'}</li>`;
+  const card1 = h`<li class="step-card ${toolsDone ? "done" : "active"}">
+    <h3>Android tools and the virtual phone</h3>
+    ${toolsDone ? `<p>Installed. Found in <span class="mono">${esc(s.sdk_dir)}</span>.</p>` : h`
+      <p>Google's Android emulator runs Loda for the tracker. About 3.5 GB is downloaded once.</p>
+      <ul class="checklist">
+        ${item(s.platform_tools && s.emulator, "Android emulator and connection tools")}
+        ${item(s.system_image, "Android 15 phone image with Google Play")}
+        ${item(s.phone, "Virtual phone (Pixel 6 size)")}
+      </ul>
+      ${virtGuide(s)}
+      ${p && p.error ? `<div class="note err">${esc(p.error)}
+        <div style="margin-top:8px"><button class="btn small" id="openSetupLog">Open setup log</button>
+        <span class="muted" style="font-size:12px">Send this file if it keeps failing.</span></div></div>` : ""}
+      ${installing ? h`<div class="muted" style="font-size:12.5px">${esc(p.label)}${p.detail ? ` · ${esc(p.detail)}` : ""}</div>
+        <div class="bar"><i style="width:${Math.round((p.fraction || 0) * 100)}%"></i></div>` : h`
+        <label class="licence"><input type="checkbox" id="acc" ${st.accepted ? "checked" : ""}>
+          <span>I accept the <a href="https://developer.android.com/studio/terms" target="_blank">Android Software Development Kit License Agreement</a>
+          and the licences of the Android system images.</span></label>
+        <div class="actions"><button class="btn primary" id="install" ${st.accepted ? "" : "disabled"}>Install</button></div>`}`}
+  </li>`;
+
+  const step2Active = st.step === 2, step2Done = st.step > 2;
+  const card2 = h`<li class="step-card ${step2Done ? "done" : step2Active ? "active" : "locked"}">
+    <h3>Install Loda and log in once</h3>
+    ${step2Done ? `<p>Done.</p>` : step2Active ? h`
+      <p>The phone opens in its own window. In it:</p>
+      <ol>
+        <li>Open <b>Play Store</b> and sign in with a Google account (a spare one is fine).</li>
+        <li>Install <b>Loda</b> and open it.</li>
+        <li>If asked, choose your country and language, then log in on the <b>Me</b> tab. Tick <b>Remember me</b> on your <b>very first</b> login:
+          if you log in once without it, Loda never remembers you again until it's reinstalled.</li>
+        <li>If a <b>Security Alert</b> warning pops up ("Beware of fake accounts"), close it with the <b>X</b> at its top right.
+          The tracker closes it by itself on later checks.</li>
+      </ol>
+      ${virtGuide(s)}
+      ${s.phone_running && s.loda_installed === false ? `<div class="note">Loda isn't installed on the phone yet.</div>` : ""}
+      ${s.phone_running && s.loda_installed ? `<div class="note">Loda is installed on the phone.</div>` : ""}
+      <div class="actions">
+        <button class="btn ${st.phoneOpened ? "" : "primary"}" id="openPhone">${st.phoneOpened ? "Reopen phone" : "Open the phone"}</button>
+        <button class="btn ${st.phoneOpened ? "primary" : ""}" id="setupDone" ${st.phoneOpened ? "" : "disabled"}>I've set everything up</button>
+        ${st.phoneOpened ? `<span class="faint" style="font-size:12px">The phone can take a minute to appear.</span>` : ""}
+      </div>` : `<p>Opens the phone so you can install Loda from the Play Store and log in.</p>`}
+  </li>`;
+
+  const fc = st.firstCheck;
+  const c = S.check;
+  const card3 = h`<li class="step-card ${fc && fc.ok ? "done" : st.step === 3 ? "active" : "locked"}">
+    <h3>First check</h3>
+    ${st.step < 3 ? `<p>The phone closes and the tracker does a full run on its own, without a window.</p>` : h`
+      ${c.running ? h`<div class="actions" style="margin-bottom:8px"><span class="spinner"></span><span class="muted">${esc(stepLine(c.lines))}</span></div>` : ""}
+      ${fc && fc.ok ? `<p>It worked. Your packages are in.</p>` : ""}
+      ${fc && !fc.ok ? h`<div class="note err">${esc(((fc.lines || []).find((l) => l.startsWith("RUN FAILED")) || "The check stopped.").replace(/^RUN FAILED /, "Stopped "))}</div>
+        ${(fc.lines || []).some((l) => /unrecognised screen/.test(l))
+          ? `<p>It stopped on a screen it doesn't know, often a pop-up in Loda. Click <b>Open the phone again</b>, close any pop-up
+             or warning with its <b>X</b>, check you're still logged in, then click <b>Try again</b>.</p>`
+          : `<p>Often the fix is to open the phone again and log in.</p>`}
+        <p class="faint" style="font-size:12px">Screenshots and a report were saved; you can view them under Errors after setup.</p>` : ""}
+      <div class="checkbar-log" id="checkLog" style="border:1px solid var(--line-2);border-radius:6px;margin-bottom:12px">${esc((c.lines || []).filter((l) => !/screenshot \d/.test(l)).slice(-40).join("\n")) || "Starting…"}</div>
+      <div class="actions">
+        ${fc && fc.ok ? `<button class="btn primary" id="finish">Open Loda Tracker</button>` : ""}
+        ${fc && !fc.ok ? `<button class="btn" id="back2">Open the phone again</button><button class="btn primary" id="retry">Try again</button><button class="btn ghost" id="finishAnyway">Finish anyway</button>` : ""}
+      </div>`}
+  </li>`;
+
+  $app.innerHTML = h`<div class="winbar pywebview-drag-region">${winControls()}</div><div class="setup">
+    <div class="brand" style="margin-bottom:22px"><span class="brand-mark"></span>Loda Tracker</div>
+    <h1>Set up</h1>
+    <p class="lead">Loda doesn't send notifications, so Loda Tracker opens it in a virtual phone and reads your package statuses for you. This takes three steps.</p>
+    <ol class="steps-v">${card1}${card2}${card3}</ol>
+  </div>`;
+  bindSetup();
+  const lg = document.getElementById("checkLog");
+  if (lg) lg.scrollTop = lg.scrollHeight;
+}
+
+function bindSetup() {
+  bindWinControls();
+  const st = S.setup;
+  const acc = document.getElementById("acc");
+  if (acc) acc.onchange = () => { st.accepted = acc.checked; renderSetup(); };
+  bindVirt();
+  const needVirt = st.status && (st.status.hypervisor === null || (st.status.hypervisor === false && !st.hv));
+  if (S.platform === "windows" && needVirt && !st._virtWaiting) {
+    st._virtWaiting = true;
+    waitForVirt().finally(() => { st._virtWaiting = false; });
+  }
+  const osl = document.getElementById("openSetupLog");
+  if (osl) osl.onclick = () => api.open_setup_log();
+  const ins = document.getElementById("install");
+  if (ins) ins.onclick = async () => {
+    const r = await api.setup_install(st.accepted);
+    if (r.error) { st.progress = { error: r.error }; return renderSetup(); }
+    const tick = async () => {
+      st.progress = await api.setup_progress();
+      if (!st.progress.running) {
+        await refreshSetupStatus();
+        return renderSetup();
+      }
+      renderSetup();
+      setTimeout(tick, 800);
+    };
+    tick();
+  };
+  const op = document.getElementById("openPhone");
+  if (op) op.onclick = async () => {
+    await api.open_phone();
+    st.phoneOpened = true;
+    renderSetup();
+    // keep the "Loda installed" hint fresh while the phone is open
+    clearTimeout(st._poll);
+    const poll = async () => {
+      if (st.step !== 2 || S.route !== "setup") return;
+      await refreshSetupStatus();
+      if (st.step === 2) renderSetup();
+      st._poll = setTimeout(poll, 5000);
+    };
+    st._poll = setTimeout(poll, 5000);
+  };
+  const done = document.getElementById("setupDone");
+  if (done) done.onclick = async () => {
+    clearTimeout(st._poll);
+    st.step = 3; st.firstCheck = null;
+    S.check = { running: true, lines: [], ok: null };
+    renderSetup();
+    await api.close_phone();
+    await startCheckSetup();
+  };
+  const retry = document.getElementById("retry");
+  if (retry) retry.onclick = async () => { st.firstCheck = null; await startCheckSetup(); };
+  const back = document.getElementById("back2");
+  if (back) back.onclick = () => { st.step = 2; st.firstCheck = null; st.phoneOpened = false; renderSetup(); };
+  const fin = document.getElementById("finish") || document.getElementById("finishAnyway");
+  if (fin) fin.onclick = async () => {
+    await api.finish_setup();
+    S.route = "orders";
+    S.checkShown = false;
+    await loadView();
+    render();
+  };
+}
+
+async function startCheckSetup() {
+  await api.run_check(false);
+  S.check = { running: true, lines: [], ok: null };
+  renderSetup();
+  pollCheck();
+}

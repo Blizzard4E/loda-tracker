@@ -1,0 +1,18 @@
+.venv*/
+__pycache__/
+*.pyc
+node_modules/
+dist-windows/
+/build/*
+!/build/make_icon.py
+
+# user data and secrets, never commit
+login.bin
+*.secret
+.env*
+orders.json
+latest.json
+settings.json
+tags.json
+runs.jsonl
+/runs/

@@ -1,0 +1,8 @@
+pywebview==6.2.1
+uiautomator2==3.14.1
+adbutils==2.12.0
+requests==2.32.5
+lxml==6.2.1
+pillow==11.3.0
+pyinstaller==6.22.3
+pystray==0.19.5; sys_platform == "win32"
