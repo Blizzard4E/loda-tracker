@@ -18,6 +18,7 @@ SUPPORTED = sys.platform == "win32"
 WIDTH, HEIGHT, SCALE = 412, 915, 2.625  # a 1080x2400 phone
 LIMIT = 180  # seconds for a whole check
 MAX_LOGIN_FAILURES = 3
+end_process = os._exit  # a check has its own process here; in the Android app it doesn't
 CACHE_LIMIT = 50 * 1024 * 1024
 CACHES = ("Cache", "Code Cache", "GPUCache", "Service Worker", "DawnGraphiteCache", "DawnWebGPUCache",
           "GrShaderCache", "ShaderCache", "GraphiteDawnCache")
@@ -270,7 +271,7 @@ def main(test_unexpected=False, browser=open_browser, site=SITE):
         J.fail(f"the check took longer than {LIMIT // 60} minutes and was ended")
         finish()
         sys.stdout.flush()
-        os._exit(1)
+        end_process(1)
 
     guard = threading.Timer(LIMIT + 15, too_long)
     guard.daemon = True

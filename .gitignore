@@ -3,6 +3,7 @@ __pycache__/
 *.pyc
 node_modules/
 dist-windows/
+dist-android/
 /build/*
 !/build/make_icon.py
 

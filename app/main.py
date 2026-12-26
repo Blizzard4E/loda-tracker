@@ -104,6 +104,10 @@ class Api:
         self.phone = {"open": False, "opening": False, "error": None}
         self.loda_job = {"running": False, "text": "", "error": None}  # installing Loda from a file
         self._sync = neon.Sync()
+        try:
+            self._page = vercel.page_version()
+        except vercel.VercelError:  # only if the page's files are missing
+            self._page = None
         self._phone_grace, self._stray_since = time.time() + 30, None  # phone opened by the user, with a window
 
     # --- startup ---
@@ -392,9 +396,10 @@ class Api:
         return {"ok": True}
 
     # --- checks ---
-    def run_check(self, test_unexpected=False, retries=0):
+    def run_check(self, test_unexpected=False, retries=0, done_since=None):
         """Run a check. A scheduled check tries again `retries` times; failures fixed by a retry
-        are marked 'recovered' so they don't count as real errors."""
+        are marked 'recovered' so they don't count as real errors.
+        done_since: a scheduled time; no check is needed if the other device made one after it."""
         with self._check_lock:
             if self.check["running"]:
                 return {"ok": True}
@@ -402,25 +407,18 @@ class Api:
                 return {"error": "Loda is being installed. Wait for it to finish, then check."}
             self.check = {"running": True, "lines": [], "ok": None, "started": time.time()}
             self.phone["open"] = False
-        args = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, os.path.abspath(__file__)]
-        args += ["--run-check"] + (["--test-unexpected"] if test_unexpected else [])
         ways = {"try": ["web", "phone"]}.get(lodaweb.way(), [lodaweb.way()])
-
-        def attempt(way):
-            # Only the worker holding check.lock may stop an existing emulator.
-            kw = {"creationflags": 0x08000000} if android.IS_WIN else {}
-            env = dict(android.env(), PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
-            p = subprocess.Popen(args + ["--way=" + way], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                 encoding="utf-8", errors="replace", env=env, **kw)
-            for line in p.stdout:
-                line = line.rstrip()
-                if line and "Warning" not in line and "warnings.warn" not in line:
-                    self.check["lines"].append(line)
-            return p.wait() == 0
 
         def work():
             failed = []
             try:
+                if store.settings().get("neon"):
+                    self.check["lines"].append("getting the latest from your online copy")
+                    self._sync.upload()  # never raises: without internet to Neon the check still runs
+                    if done_since and (store.checked_at() or "") >= done_since:
+                        self.check["lines"].append("your other device already did this check")
+                        self.check["ok"] = True
+                        return
                 for n in range(1 + max(0, int(retries))):
                     if n:
                         self.check["lines"].append(f"--- that try failed; trying again in 30s (retry {n} of {retries}) ---")
@@ -429,7 +427,7 @@ class Api:
                         if way != ways[0]:
                             self.check["lines"].append("--- Loda's web page didn't work; using the Android phone ---")
                         before = len(store.runs())
-                        ok = attempt(way)
+                        ok = self._attempt(way, test_unexpected)
                         r = store.runs()
                         if not ok and len(r) > before and not r[-1]["ok"]:
                             failed.append(r[-1]["id"])
@@ -456,6 +454,21 @@ class Api:
 
         threading.Thread(target=work, daemon=True).start()
         return {"ok": True}
+
+    def _attempt(self, way, test_unexpected):
+        """One check, in a process of its own. Its output goes to self.check["lines"]."""
+        args = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, os.path.abspath(__file__)]
+        args += ["--run-check"] + (["--test-unexpected"] if test_unexpected else [])
+        # Only the worker holding check.lock may stop an existing emulator.
+        kw = {"creationflags": 0x08000000} if android.IS_WIN else {}
+        env = dict(android.env(), PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+        p = subprocess.Popen(args + ["--way=" + way], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             encoding="utf-8", errors="replace", env=env, **kw)
+        for line in p.stdout:
+            line = line.rstrip()
+            if line and "Warning" not in line and "warnings.warn" not in line:
+                self.check["lines"].append(line)
+        return p.wait() == 0
 
     def check_progress(self):
         c = dict(self.check)
@@ -506,7 +519,7 @@ class Api:
                     if due:
                         # remember the attempt first, so a check that can't start isn't retried in a loop
                         store.save_settings(last_auto_attempt=datetime.now().isoformat(timespec="seconds"))
-                        self.run_check(retries=s.get("retries", 1))
+                        self.run_check(retries=s.get("retries", 1), done_since=due.isoformat(timespec="seconds"))
             except Exception as e:
                 print("schedule error:", e)
             time.sleep(20)
@@ -620,7 +633,13 @@ class Api:
     # --- connectors (optional): nothing here runs until the user connects something ---
     def connectors_state(self):
         v = store.settings().get("vercel")
-        return {"neon": self._sync.state(), "vercel": {"connected": bool(v), "url": v["url"] if v else None}}
+        return {"neon": self._sync.state(), "vercel": {
+            "connected": bool(v), "url": v["url"] if v else None, "outdated": bool(v and self._page) and v.get("page") != self._page}}
+
+    def look_online(self):
+        """The window came to the front: did another device change something? Returns how often that happened."""
+        self._sync.look()
+        return self._sync.taken
 
     def open_site(self, name):
         import webbrowser
@@ -637,8 +656,8 @@ class Api:
             return {"error": "That didn't work. Try again."}
 
     def neon_connect(self, text=None, choice=None):
-        if choice == "restore" and self.check["running"]:
-            return {"error": "A check is running. Wait for it to finish, then restore."}
+        if choice in ("restore", "combine") and self.check["running"]:
+            return {"error": "A check is running. Wait for it to finish, then connect."}
         return self._connector(lambda: self._sync.connect(text, choice))
 
     def neon_cancel(self):
@@ -647,13 +666,30 @@ class Api:
     def neon_disconnect(self, delete=False):
         return self._connector(lambda: self._sync.disconnect(bool(delete)))
 
-    def vercel_connect(self, token):
+    def vercel_connect(self, token, choice=None):
+        """Returns {"pages": [...]} when the account already has a page made by this app: call again with
+        choice "new" or the ID of the project to reuse. Nothing is changed before that."""
         def go():
             with self._sync.lock:
                 if store.settings().get("vercel"):
                     raise vercel.VercelError("The sharing page is already connected.")
-                store.save_settings(vercel=vercel.set_up(token, self._sync.dsn()))
+                dsn = self._sync.dsn()
+                pages = [] if choice else vercel.find_pages(token)
+                if pages:
+                    return {"pages": pages}
+                store.save_settings(vercel=vercel.set_up(token, dsn, None if choice in (None, "new") else choice))
             self._sync.changed()  # the backup remembers the address, for a new PC
+        return self._connector(go)
+
+    def vercel_update(self, token):
+        """Put this app's page online in place of an older one. Links keep working."""
+        def go():
+            with self._sync.lock:
+                v = store.settings().get("vercel")
+                if not v:
+                    raise vercel.VercelError("Connect Vercel first.")
+                store.save_settings(vercel=vercel.update_page(token, v, self._sync.dsn()))
+            self._sync.changed()
         return self._connector(go)
 
     def vercel_disconnect(self, token=None):

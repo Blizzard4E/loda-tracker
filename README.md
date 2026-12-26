@@ -38,6 +38,14 @@ If Loda's website ever stops working with Loda Tracker, turn on **Settings > Use
 
 **Uninstalling:** Windows Settings > Apps. Your orders, and the emulator if you used it, stay in `%LOCALAPPDATA%\LodaTracker`; delete that folder to remove them too.
 
+## On an Android phone
+
+The Android app is the same tracker: it signs in to Loda itself, checks at your times with the app closed, and has names, tags, sharing and four home screen widgets. It doesn't need a PC. It needs Android 8 or newer, 64-bit.
+
+Copy the APK to the phone, open it, and allow installing from that app when Android asks. Then enter your Loda login.
+
+To use it together with a PC, connect both to the same Neon database and choose **Keep both, and stay in sync** on the second one. Both need version 1.4.0 or newer: an older one overwrites the other's changes. Loda allows one web login at a time, so the two sign each other out; each signs in again at its next check.
+
 ## Online backup and sharing (optional)
 
 The app works fully without these. Both use your own free accounts, and you connect them on the **Connectors** page. Vercel needs Neon connected first.
@@ -56,6 +64,8 @@ The app creates its own tables and makes the first backup. After that it backs u
 1. Click **Connect Vercel**, then **Open Vercel**. Sign up or log in.
 2. Create a token with access to your account. A short expiry is fine, because it's used only once.
 3. Paste it into Loda Tracker and click **Connect**. It takes about a minute.
+
+If your Vercel account already has a page made by Loda Tracker, the app asks whether to use it again or make a new one.
 
 You don't need to set up a project, variables or a database yourself. You can delete the token in Vercel afterwards.
 
@@ -93,6 +103,8 @@ There is no Loda Tracker server and no analytics. Your data goes nowhere else un
 
 ## For developers
 
+The Android app is in `android/`: this app's Python code and screens (run with Chaquopy), with `mobile.py` for what Android does differently and `src/main/phone` for the layout. `gradlew assembleDebug` builds it; it needs JDK 17, the Android SDK and Python 3.12.
+
 | Folder | Contents |
 |---|---|
 | `app/` | The app: Python with a plain JavaScript interface in `app/ui` |
@@ -110,7 +122,7 @@ npm ci
 npm run build
 ```
 
-An app update doesn't change a page that's already online. Disconnect and connect Vercel again to update it, then make new links.
+An app update doesn't change a page that's already online. When there is a newer one, **Update page** appears on the Connectors page. It needs a Vercel token, and keeps the address and your links.
 
 **How a check works:** `app/loda_page.js` runs inside Loda's own page and decides every step. It reads what the page itself receives and makes no requests of its own. `app/lodaweb.py` carries out its steps, `app/webview2.py` is the hidden browser, and `app/engine.py` is the Android way.
 

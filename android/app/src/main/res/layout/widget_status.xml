@@ -1,0 +1,19 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:background="@drawable/widget_dark">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:gravity="center_vertical" android:paddingStart="12dp" android:paddingEnd="12dp">
+        <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center_horizontal">
+            <TextView android:id="@+id/ready" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:textSize="36sp" android:textStyle="bold" />
+            <TextView android:id="@+id/ready_title" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:layout_marginTop="4dp" android:maxLines="1" android:textSize="14sp" />
+        </LinearLayout>
+        <ImageView android:id="@+id/rule1" android:layout_width="1dp" android:layout_height="56dp" android:importantForAccessibility="no" />
+        <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center_horizontal">
+            <TextView android:id="@+id/way" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:textSize="36sp" android:textStyle="bold" />
+            <TextView android:id="@+id/way_title" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:layout_marginTop="4dp" android:maxLines="1" android:textSize="14sp" />
+        </LinearLayout>
+        <ImageView android:id="@+id/rule2" android:layout_width="1dp" android:layout_height="56dp" android:importantForAccessibility="no" />
+        <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center_horizontal">
+            <TextView android:id="@+id/outside" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:textSize="36sp" android:textStyle="bold" />
+            <TextView android:id="@+id/outside_title" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:layout_marginTop="4dp" android:maxLines="1" android:textSize="14sp" />
+        </LinearLayout>
+    </LinearLayout>
+    <TextView android:id="@+id/note" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textSize="11sp" android:maxLines="1" android:ellipsize="end" android:paddingStart="16dp" android:paddingEnd="16dp" android:paddingBottom="8dp" android:visibility="gone" />
+</LinearLayout>

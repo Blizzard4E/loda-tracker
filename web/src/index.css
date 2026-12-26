@@ -24,7 +24,8 @@
   body { @apply bg-background text-[15px] text-foreground antialiased; }
 }
 .tag {
-  border-color: color-mix(in srgb, var(--tc) 40%, transparent);
-  background: color-mix(in srgb, var(--tc) 14%, transparent);
-  color: color-mix(in srgb, var(--tc) 35%, var(--foreground));
+  border: 0;
+  border-radius: 4px;
+  background: var(--tc);
+  color: #fff;
 }

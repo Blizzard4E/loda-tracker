@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Loda Tracker</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="phone.css">
+</head>
+<body>
+  <div id="app"><div class="starting"><span class="brand-mark"></span>Starting</div></div>
+  <div id="overlay"></div>
+  <script>
+    /* pywebview.api, as app.js knows it from the PC, over the Kotlin side's Native.call */
+    window.LODA_PHONE = true;
+    (() => {
+      const waiting = new Map();
+      let last = 0;
+      window.phoneAnswer = (id, ok, value) => {
+        const [done, failed] = waiting.get(id) || [];
+        waiting.delete(id);
+        if (done) ok ? done(value) : failed(new Error(value));
+      };
+      window.pywebview = { api: new Proxy({}, { get: (_, name) => (...args) => new Promise((done, failed) => {
+        waiting.set(++last, [done, failed]);
+        Native.call(last, String(name), JSON.stringify(args.map((a) => (a === undefined ? null : a))));
+      }) }) };
+    })();
+  </script>
+  <script src="app.js"></script>
+  <script src="phone.js"></script>
+</body>
+</html>

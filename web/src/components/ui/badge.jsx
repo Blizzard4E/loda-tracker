@@ -5,7 +5,7 @@ const badgeVariants = cva("inline-flex w-fit shrink-0 items-center rounded-full 
   variants: {
     variant: {
       stage: "border-transparent bg-(--c)/14 px-2.5 text-[12.5px] leading-6 whitespace-nowrap text-(--c)",
-      tag: "tag max-w-full shrink px-2.5 text-[12.5px] leading-[22px] font-normal wrap-anywhere",
+      tag: "tag max-w-full shrink px-2.5 text-[12.5px] leading-[22px] font-medium wrap-anywhere",
     },
   },
 });

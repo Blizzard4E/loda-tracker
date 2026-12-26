@@ -5,6 +5,7 @@ const $app = document.getElementById("app");
 const $overlay = document.getElementById("overlay");
 let api = null;
 
+const HERE = window.LODA_PHONE ? "phone" : "PC";  // android/ shows these screens too
 const S = {
   route: "orders",
   view: null,          // data from get_view()
@@ -41,9 +42,19 @@ function nameColor(t) {  // a name being typed: its tag's colour, or the one it 
   for (const ch of t.toLowerCase()) n = (n * 31 + ch.codePointAt(0)) >>> 0;
   return TAG_PALETTE[n % TAG_PALETTE.length];
 }
+/* a tag's own colour behind white text, darkened only as far as the text needs (contrast 4.5) */
+function solidColor(color) {
+  const part = (i) => parseInt(color.slice(i, i + 2), 16);
+  const rgb = [part(1), part(3), part(5)];
+  const light = (k) => rgb.map((v) => { const x = (v * k) / 100 / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; })
+    .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  let k = 100;
+  while (1.05 / (light(k) + 0.05) < 4.5) k -= 1;
+  return `rgb(${rgb.map((v) => Math.round((v * k) / 100)).join(" ")})`;
+}
 function tagChip(id, extra = "") {
   const t = tagOf(id);
-  return `<span class="tag" style="--tc:${esc(t.color)}" ${extra}>${esc(t.name)}</span>`;
+  return `<span class="tag" style="--tc:${solidColor(t.color)}" ${extra}>${esc(t.name)}</span>`;
 }
 
 /* ---------- helpers ---------- */
@@ -159,7 +170,7 @@ function syncIcon() {
   if (!n.connected) return "";
   const [cls, text, mark] = n.error ? ["bad", "Your online backup isn't up to date. Click to see why.", "M12 11v3M12 17h.01"]
     : n.busy || n.pending ? ["", "Saving your latest changes online", "M12 17v-5M9.5 14l2.5-2.5 2.5 2.5"]
-    : ["", `Backed up online ${n.backed_up_at ? ago(n.backed_up_at) : ""}`, "M9.5 14l2 2 3.5-4"];
+    : ["", `Synced online ${n.backed_up_at ? ago(n.backed_up_at) : ""}`, "M9.5 14l2 2 3.5-4"];
   return h`<button class="sync ${cls}" data-route="connectors" aria-label="${esc(text)}" title="${esc(text)}">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 19a5 5 0 0 1-.6-9.96A6 6 0 0 1 18 10.5a4.3 4.3 0 0 1-.5 8.5z"/><path d="${mark}"/></svg></button>`;
 }
@@ -364,7 +375,9 @@ setInterval(async () => {
     const ps = await api.phone_state();
     if (!!ps.runaway !== !!(S.phone || {}).runaway) { S.phone = ps; render(); }
     if (S.route !== "connectors") {  // that page keeps itself up to date
+      const taken = S.view.connectors.neon.taken;
       S.view.connectors = await api.connectors_state();
+      if (S.view.connectors.neon.taken !== taken) await showTaken();
       const dot = document.getElementById("connDot"), box = document.getElementById("sync");
       if (dot) dot.hidden = !S.view.connectors.neon.error;
       if (box) { box.innerHTML = syncIcon(); bindRoutes(box); }
@@ -376,6 +389,16 @@ setInterval(async () => {
     }
   }
 }, 1000);
+
+/* another device's changes arrived: show them, unless something is being typed */
+async function showTaken() {
+  if ($overlay.innerHTML || S.check.running) { S.view.connectors.neon.taken = -1; return; }  // look again later
+  const filter = S.filter;
+  await loadView();
+  S.filter = filter;
+  render();
+}
+window.addEventListener("focus", () => { if (S.view && S.view.connectors.neon.connected) api.look_online(); });
 
 /* ---------- running a check ---------- */
 async function startCheck(test) {
@@ -644,7 +667,7 @@ function bindEditor(i) {
     tags.forEach((t, n) => {
       const el = document.createElement("span");
       el.className = "tag"; el.textContent = t; el.title = "Remove";
-      el.style.setProperty("--tc", nameColor(t));
+      el.style.setProperty("--tc", solidColor(nameColor(t)));
       el.onclick = () => { tags.splice(n, 1); draw(); };
       box.insertBefore(el, inp);
     });
@@ -696,12 +719,12 @@ function renderConnectors() {
   const state = !n.connected ? "" : h`<div class="conn-state">
       <span><span class="dot" style="background:var(--st-${n.error ? "missing" : "ready"})"></span><b>${n.error ? "Not up to date" : "Connected"}</b></span>
       <span class="selectable">${esc(n.host)}</span>
-      <span>${n.busy ? "Backing up now" : n.backed_up_at ? `Backed up ${esc(ago(n.backed_up_at))}` : ""}</span></div>
+      <span>${n.busy ? "Syncing now" : n.backed_up_at ? `Synced ${esc(ago(n.backed_up_at))}` : ""}</span></div>
     ${n.error ? `<div class="error-text" style="margin-top:8px">${esc(n.error)} It tries again after the next change or check.</div>` : ""}`;
   return h`<h1 class="page-title">Connectors</h1>
-    <p class="lead-line">Both are optional. Without them, everything stays on this PC.</p>
-    <div class="panel"><div class="conn"><div><h2>Online backup</h2>
-      <p>Keeps a copy of your orders, tags and settings in your own Neon database, so you can restore them on another PC.
+    <p class="lead-line">Both are optional. Without them, everything stays on this ${HERE}.</p>
+    <div class="panel"><div class="conn"><div><h2>Online backup and sync</h2>
+      <p>Keeps a copy of your orders, tags and settings in your own Neon database, and keeps your other devices in step.
         Your Loda login is never included.</p>${state}</div>
       <div class="side">${n.connected ? `<button class="btn" id="neonOff">Disconnect</button>`
         : `<button class="btn primary" id="neonOn" ${n.supported ? "" : "disabled"}>${n.supported ? "Connect Neon" : "Windows only"}</button>`}</div></div></div>${renderSharing()}`;
@@ -714,6 +737,7 @@ function bindConnectors() {
   on("neonOff", openNeonOff);
   on("vercelOn", openVercel);
   on("vercelOff", openVercelOff);
+  on("vercelUpdate", openVercelUpdate);
   clearTimeout(connTimer);
   connTimer = setTimeout(refreshConnectors, 2000);
 }
@@ -724,8 +748,9 @@ function renderSharing() {
   return h`<div class="panel ${n.connected ? "" : "locked"}"><div class="conn"><div><h2>Sharing page</h2>
       <p>A web page on your own Vercel account where people you send a link to can see the orders you choose. They can look, not change anything.</p>
       ${v.connected ? `<div class="conn-state"><span><span class="dot" style="background:var(--st-ready)"></span><b>Connected</b></span><span class="selectable">${esc(v.url.replace("https://", ""))}</span></div>
+        ${v.outdated ? `<div class="hint">A newer version of the page is ready. Updating keeps the address and your links.</div>` : ""}
         <div class="hint">Make and manage links with the share button on the Orders page.</div>` : ""}</div>
-    <div class="side">${v.connected ? `<button class="btn" id="vercelOff">Disconnect</button>`
+    <div class="side">${v.connected ? `${v.outdated ? `<button class="btn primary" id="vercelUpdate">Update page</button>` : ""}<button class="btn" id="vercelOff">Disconnect</button>`
       : n.connected ? `<button class="btn primary" id="vercelOn">Connect Vercel</button>`
       : `<button class="btn" disabled>Connect Neon first</button>`}</div></div></div>`;
 }
@@ -789,7 +814,7 @@ function openNewLink() {
   const picked = new Set();
   const d = openDialog("New link", h`
     <div class="field-label">Show orders with any of these tags</div>
-    <div class="pick" id="pick">${S.view.tags.map((t) => `<button type="button" class="tag" style="--tc:${esc(t.color)}" data-pick="${esc(t.id)}" aria-pressed="false"><i>✓</i>${esc(t.name)}</button>`).join("")}</div>
+    <div class="pick" id="pick">${S.view.tags.map((t) => `<button type="button" class="tag" style="--tc:${solidColor(t.color)}" data-pick="${esc(t.id)}" aria-pressed="false"><i>✓</i>${esc(t.name)}</button>`).join("")}</div>
     <div class="allpick"><div><b>All tags</b><span class="d">Every order that has a tag, including tags you add later.</span></div>
       <label class="switch"><input type="checkbox" id="all" aria-label="All tags"><span></span></label></div>
     <div class="note" id="who"></div>`, `<button class="btn primary" id="go" disabled>Create link</button>`);
@@ -832,7 +857,39 @@ function openVercel() {
   const input = document.getElementById("secret");
   d.form.onsubmit = async (e) => {
     e.preventDefault();
-    const r = await d.run(document.getElementById("go"), "Setting up, about a minute", () => api.vercel_connect(input.value));
+    const token = input.value;
+    const r = await d.run(document.getElementById("go"), "Setting up, about a minute", () => api.vercel_connect(token));
+    if (!r || r.error) return;
+    if (r.pages) openExistingPage(token, r.pages); else connectorsDone();
+  };
+  input.focus();
+}
+
+/* the token is only held by this dialog, until it closes */
+function openExistingPage(token, pages) {
+  const d = openDialog(pages.length > 1 ? "You already have Loda pages" : "You already have a Loda page", h`
+    <p>Loda Tracker found ${pages.length > 1 ? "these pages" : "this page"} in your Vercel account. Do you want to use ${pages.length > 1 ? "one of them" : "it"}?</p>
+    ${pages.map((p) => `<button type="button" class="choice" data-choice="${esc(p.project)}"><b>Use ${esc(p.url.replace("https://", ""))}</b><span>Keeps the address and updates the page. It will show orders from this ${HERE}, so if another Loda Tracker uses it, that one's links stop working.</span></button>`).join("")}
+    <button type="button" class="choice" data-choice="new"><b>Make a new page</b><span>Gets a new address. ${pages.length > 1 ? "The old pages stay" : "The old page stays"} in your Vercel account.</span></button>`);
+  d.form.querySelectorAll("[data-choice]").forEach((b) => (b.onclick = async () => {
+    const r = await d.run(b, "Setting up, about a minute", () => api.vercel_connect(token, b.dataset.choice));
+    if (r && !r.error) connectorsDone();
+  }));
+}
+
+function openVercelUpdate() {
+  const d = openDialog("Update the sharing page", h`
+    <p>This puts the newest look online. The address and the links you shared keep working.</p>
+    <ol><li>Open Vercel. It shows your account's <b>Tokens</b> page.</li><li>Create a token, copy it and paste it here.</li></ol>
+    <button type="button" class="btn" id="site" style="margin-bottom:16px">Open Vercel</button>
+    <label class="field"><span>Vercel token</span><input class="input mono" type="password" id="secret" autocomplete="off" spellcheck="false" required></label>
+    <div class="hint" style="margin-bottom:10px">Used once, then forgotten. You can delete the token in Vercel afterwards.</div>`,
+    `<button class="btn primary" id="go">Update page</button>`);
+  document.getElementById("site").onclick = () => api.open_site("vercel");
+  const input = document.getElementById("secret");
+  d.form.onsubmit = async (e) => {
+    e.preventDefault();
+    const r = await d.run(document.getElementById("go"), "Updating, about a minute", () => api.vercel_update(input.value));
     if (r && !r.error) connectorsDone();
   };
   input.focus();
@@ -902,7 +959,7 @@ function openNeon() {
       <li>Click <b>Connect</b> and copy the connection string. It starts with <span class="mono">postgresql://</span></li></ol>
     <button type="button" class="btn" id="site" style="margin-bottom:16px">Open Neon</button>
     <label class="field"><span>Connection string</span><input class="input mono" type="password" id="secret" autocomplete="off" spellcheck="false" required></label>
-    <div class="hint" style="margin-bottom:10px">Encrypted and kept on this PC.</div>`,
+    <div class="hint" style="margin-bottom:10px">Encrypted and kept on this ${HERE}.</div>`,
     `<button class="btn primary" id="go">Connect</button>`);
   document.getElementById("site").onclick = () => api.open_site("neon");
   const input = document.getElementById("secret");
@@ -919,20 +976,21 @@ function openExisting(savedAt) {
   const day = esc(fmt(savedAt));
   const d = openDialog("This database already has a backup", h`
     <p>It was saved on ${day}. Which one do you want to keep?</p>
-    <button type="button" class="choice" data-choice="restore"><b>Restore the backup to this PC</b><span>Replaces the orders and tags here. A copy of what's here now is saved first.</span></button>
-    <button type="button" class="choice" data-choice="replace"><b>Replace the backup with this PC</b><span>The online copy from ${day} is overwritten and its shared links stop working. This can't be undone.</span></button>`);
+    <button type="button" class="choice" data-choice="combine"><b>Keep both, and stay in sync</b><span>Combines the orders and tags here with the online ones. Pick this to use Loda Tracker on two devices.</span></button>
+    <button type="button" class="choice" data-choice="restore"><b>Restore the backup to this ${HERE}</b><span>Replaces the orders and tags here. A copy of what's here now is saved first.</span></button>
+    <button type="button" class="choice" data-choice="replace"><b>Replace the backup with this ${HERE}</b><span>The online copy from ${day} is overwritten and its shared links stop working. This can't be undone.</span></button>`);
   const cancel = () => { if (!d.form.dataset.busy) { api.neon_cancel(); closeOverlay(); } };
   document.getElementById("cancel").onclick = cancel;
   document.getElementById("scrim").onclick = cancel;
   d.form.querySelectorAll("[data-choice]").forEach((b) => (b.onclick = async () => {
-    const r = await d.run(b, b.dataset.choice === "restore" ? "Restoring" : "Replacing", () => api.neon_connect(null, b.dataset.choice));
+    const r = await d.run(b, { combine: "Combining", restore: "Restoring", replace: "Replacing" }[b.dataset.choice], () => api.neon_connect(null, b.dataset.choice));
     if (r && !r.error) connectorsDone();
   }));
 }
 
 function openNeonOff() {
   const d = openDialog("Disconnect Neon?", h`
-    <p>Backup stops, and the sharing page stops with it: links you shared stop working. Nothing on this PC changes.</p>
+    <p>Backup stops, and the sharing page stops with it: links you shared stop working. Nothing on this ${HERE} changes.</p>
     <button type="button" class="choice" data-del=""><b>Disconnect and keep the online copy</b><span>You can connect again later and restore it.</span></button>
     <button type="button" class="choice" data-del="1"><b style="color:var(--danger)">Disconnect and delete the online copy</b><span>Removes Loda Tracker's data from your Neon database.</span></button>`);
   d.form.querySelectorAll("[data-del]").forEach((b) => (b.onclick = async () => {
@@ -1084,7 +1142,7 @@ function renderSettings() {
     </div>
     <div class="panel">
       <div class="panel-row"><div class="txt"><b>Check times</b>
-        <span>Loda Tracker checks at these times every day. If the computer was off or asleep at a check time,
+        <span>Loda Tracker checks at these times every day. If the ${HERE} was off or asleep at a check time,
         it runs one check as soon as it's back, to catch up.</span></div></div>
       <div class="panel-row sched">
         <div class="times">
@@ -1155,7 +1213,7 @@ function renderLogin() {
   return h`<div class="panel">
       <div class="panel-row"><div class="txt"><b>Loda login</b>
         <span>${l.saved ? `Saved for ${esc(l.user)}. ` : ""}If Loda signs you out, checks use this to sign back in.
-        It's encrypted and stays on this PC.</span></div>
+        It's encrypted and stays on this ${HERE}.</span></div>
         ${l.saved ? `<button class="btn ghost" id="loginClear">Forget</button>` : ""}
         <button class="btn" id="loginEdit">${l.saved ? "Change" : "Add login"}</button></div>
     </div>`;
@@ -1171,7 +1229,7 @@ function openLogin(after) {
           <input class="input" id="loginUser" autocomplete="off" spellcheck="false" required></label>
         <label class="field"><span>Password</span>
           <input class="input" id="loginPass" type="password" autocomplete="off" required></label>
-        <div class="hint">Type them exactly as you do in Loda. They're encrypted and stay on this PC.</div>
+        <div class="hint">Type them exactly as you do in Loda. They're encrypted and stay on this ${HERE}.</div>
       </div>
       <div class="foot"><span class="error-text" id="formErr" style="flex:1;align-self:center"></span>
         <button type="button" class="btn" id="cancel">Cancel</button><button class="btn primary">${after ? "Save and sign in" : "Save login"}</button></div>
@@ -1374,7 +1432,7 @@ function renderWebSetup() {
       <li class="step-card ${checking ? "done" : "active"}"><h3>Your Loda login</h3>
         ${checking ? `<p>Saved for ${esc(login.user)}.</p>` : h`
           <p>${login.saved ? `Your login is saved for ${esc(login.user)}.` : "Enter it here once."} Loda Tracker signs in for you, now and whenever Loda signs you out.
-            It's encrypted and stays on this PC.</p>
+            It's encrypted and stays on this ${HERE}.</p>
           <div class="actions">
             ${login.saved ? `<button class="btn primary" id="signIn">Sign in and check</button><button class="btn" id="setupLogin">Change login</button>`
               : `<button class="btn primary" id="setupLogin">Enter Loda login</button>`}
@@ -1459,7 +1517,7 @@ function renderSetup() {
         ${st.handOpened ? `<span class="faint" style="font-size:12px">The phone can take a minute to appear.</span>` : ""}
       </div>` : h`
       <p>${login.saved ? `Your login is saved for ${esc(login.user)}.` : "Enter it here once."} Loda Tracker signs in for you, now and whenever Loda signs you out.
-        It's encrypted and stays on this PC.</p>
+        It's encrypted and stays on this ${HERE}.</p>
       <div class="actions">
         ${login.saved ? `<button class="btn primary" id="signIn">Sign in and check</button><button class="btn" id="setupLogin">Change login</button>`
           : `<button class="btn primary" id="setupLogin">Enter Loda login</button>`}

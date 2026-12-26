@@ -35,7 +35,7 @@ class SetUpTests(test_neon.DataCase):
     def test_success(self):
         r = vercel.set_up(f" {TOKEN}\n", DSN)
         project = self.fake.projects["prj_1"]
-        self.assertEqual(r, {"url": f"https://{project['name']}.vercel.app", "project": "prj_1", "team": "team_1"})
+        self.assertEqual(r, {"url": f"https://{project['name']}.vercel.app", "project": "prj_1", "team": "team_1", "page": vercel.page_version()})
         env = project["env"]["LODA_READER_URL"]
         self.assertEqual((env["type"], env["target"]), ("sensitive", ["production"]))
         self.assertEqual(self.log, ["allow", "add", "end"])
@@ -52,7 +52,7 @@ class SetUpTests(test_neon.DataCase):
         self.assertTrue(self.fake.projects["prj_1"]["ssoProtection"])
         self.fake.login_wall = 1
         vercel.set_up(TOKEN, DSN)
-        self.assertIsNone(self.fake.projects["prj_1"]["ssoProtection"])
+        self.assertIsNone(self.fake.projects["prj_2"]["ssoProtection"])
 
     def test_every_failure_is_undone_and_plain(self):
         for change, why in (({"fail": {"POST /v10/projects": 500}}, "refused"),
@@ -68,6 +68,59 @@ class SetUpTests(test_neon.DataCase):
                 self.assertNotIn("MARKER", str(e.exception))
                 self.assertEqual(self.fake.projects, {})
                 self.assertIn("stop", self.log)
+
+    def old_page(self, name="loda-share-0a1b2c", key="LODA_READER_URL"):
+        project = f"prj_{len(self.fake.projects) + 1}"
+        self.fake.projects[project] = {"name": name, "ssoProtection": None, "env": {key: {"type": "sensitive", "value": "old"}}}
+        return project
+
+    def test_only_pages_made_by_this_app_are_found(self):
+        self.assertEqual(vercel.find_pages(TOKEN), [])
+        ours = self.old_page()
+        self.old_page(name="loda-share-my-own-site")
+        self.old_page(name="my-loda-share-0a1b2c")
+        self.old_page(name="loda-share-ffffff", key="SOMETHING_ELSE")
+        self.assertEqual(vercel.find_pages(TOKEN), [
+            {"project": ours, "name": "loda-share-0a1b2c", "url": "https://loda-share-0a1b2c.vercel.app"}])
+        self.assertEqual({c[0] for c in self.fake.calls}, {"GET"})  # looking changes nothing
+
+    def test_reuse_keeps_the_project_and_gives_it_a_new_login(self):
+        ours = self.old_page()
+        r = vercel.set_up(TOKEN, DSN, ours)
+        self.assertEqual(r, {"url": "https://loda-share-0a1b2c.vercel.app", "project": ours, "team": "team_1", "page": vercel.page_version()})
+        self.assertEqual(list(self.fake.projects), [ours])
+        self.assertIn("MARKERpw", self.fake.projects[ours]["env"]["LODA_READER_URL"]["value"])
+        self.assertIn("index.html", self.fake.projects[ours]["files"])
+
+    def test_a_reused_project_is_never_deleted(self):
+        ours = self.old_page()
+        with patch.object(self.fake, "state", "ERROR"), self.assertRaises(vercel.VercelError):
+            vercel.set_up(TOKEN, DSN, ours)
+        self.assertEqual(list(self.fake.projects), [ours])
+        self.assertIn("stop", self.log)
+
+    def test_a_project_that_is_not_ours_is_refused(self):
+        other = self.old_page(name="my-website")
+        for project in (other, "prj_gone"):
+            with self.assertRaisesRegex(vercel.VercelError, "no longer"):
+                vercel.set_up(TOKEN, DSN, project)
+        self.assertEqual(self.log, [])
+        self.assertEqual({c[0] for c in self.fake.calls}, {"GET"})
+
+    def test_updating_changes_only_the_page(self):
+        saved = dict(vercel.set_up(TOKEN, DSN), page="old")
+        project = self.fake.projects["prj_1"]
+        env, project["files"] = json.dumps(project["env"]), {}
+        self.log.clear(); self.fake.calls.clear()
+        self.assertEqual(vercel.update_page(TOKEN, saved, DSN), dict(saved, page=vercel.page_version()))
+        self.assertIn("index.html", project["files"])
+        self.assertEqual((json.dumps(project["env"]), self.log), (env, []))  # same login, links untouched
+        self.assertEqual({c[0] for c in self.fake.calls}, {"GET", "POST"})
+        with patch.object(self.fake, "state", "ERROR"), self.assertRaisesRegex(vercel.VercelError, "couldn't put"):
+            vercel.update_page(TOKEN, saved, DSN)
+        self.assertEqual((list(self.fake.projects), self.log), (["prj_1"], []))
+        with self.assertRaisesRegex(vercel.VercelError, "isn't in this Vercel account"):
+            vercel.update_page(TOKEN, dict(saved, project="prj_other"), DSN)
 
     def test_bad_tokens(self):
         for token, why in (("", "isn't a Vercel token"), (None, "isn't a"), ("has spaces in the middle of it", "isn't a"),
@@ -147,6 +200,35 @@ class WholePathTests(test_neon.DataCase):
         self.api.vercel_connect(TOKEN)
         self.assertEqual(self.api.vercel_disconnect(TOKEN), {"ok": True})
         self.assertEqual(self.fake.projects, {})
+
+    def test_connecting_again_asks_and_can_use_the_old_page(self):
+        self.api.neon_connect(DSN)
+        self.api.vercel_connect(TOKEN)
+        url = store.settings()["vercel"]["url"]
+        self.api.vercel_disconnect()
+        r = self.api.vercel_connect(TOKEN)
+        self.assertEqual([p["project"] for p in r["pages"]], ["prj_1"])
+        self.assertFalse(self.api.connectors_state()["vercel"]["connected"])  # only asked so far
+        self.assertEqual(self.api.vercel_connect(TOKEN, "prj_1"), {"ok": True})
+        self.assertEqual((store.settings()["vercel"]["url"], list(self.fake.projects)), (url, ["prj_1"]))
+        self.assertTrue(self.seen(self.api.add_share([], True)["id"]))
+        self.api.vercel_disconnect()
+        self.assertEqual(self.api.vercel_connect(TOKEN, "new"), {"ok": True})
+        self.assertEqual(set(self.fake.projects), {"prj_1", "prj_2"})
+
+    def test_links_keep_working_after_updating_the_page(self):
+        self.api.neon_connect(DSN)
+        self.assertIn("error", self.api.vercel_update(TOKEN))
+        self.api.vercel_connect(TOKEN)
+        self.assertFalse(self.api.connectors_state()["vercel"]["outdated"])
+        every = self.api.add_share([], True)["id"]
+        store.save_settings(vercel={k: v for k, v in store.settings()["vercel"].items() if k != "page"})  # saved by an older app
+        self.assertTrue(self.api.connectors_state()["vercel"]["outdated"])
+        self.assertIn("error", self.api.vercel_update("y" * 24))
+        self.assertTrue(self.api.connectors_state()["vercel"]["outdated"])
+        self.assertEqual(self.api.vercel_update(TOKEN), {"ok": True})
+        self.assertFalse(self.api.connectors_state()["vercel"]["outdated"])
+        self.assertEqual(set(self.seen(every)), {"BOTH", "ONLYB", "GONE"})
 
     def test_disconnecting_neon_ends_sharing(self):
         self.api.neon_connect(DSN)

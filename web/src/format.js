@@ -35,6 +35,17 @@ export function timeline(item) {
     .reverse();
 }
 
+/** A tag's own colour behind white text, darkened only as far as the text needs (contrast 4.5). */
+export function solidColor(color) {
+  const part = (i) => parseInt(color.slice(i, i + 2), 16);
+  const rgb = [part(1), part(3), part(5)];
+  const light = (k) => rgb.map((v) => { const x = (v * k) / 100 / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; })
+    .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  let k = 100;
+  while (1.05 / (light(k) + 0.05) < 4.5) k -= 1;
+  return `rgb(${rgb.map((v) => Math.round((v * k) / 100)).join(" ")})`;
+}
+
 /** Every tag seen on the items, once, by name. */
 export function tagsOf(items) {
   const seen = new Map(items.flatMap((i) => i.tags).map((t) => [t.name + t.color, t]));

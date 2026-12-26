@@ -26,6 +26,7 @@ class FakeVercel:
             def handle_any(self):
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or "null")
                 path = urllib.parse.urlsplit(self.path).path
+                fake.query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
                 code, answer = fake.answer(self.command, path, body, self.headers.get("Authorization"))
                 raw = json.dumps(answer).encode()
                 self.send_response(code)
@@ -48,12 +49,22 @@ class FakeVercel:
         if path == "/v2/user":
             return 200, {"user": {"id": "u", "defaultTeamId": "team_1"}}
         if (method, path) == ("POST", "/v11/projects"):
-            self.projects["prj_1"] = dict(body, env={})
-            return 200, {"id": "prj_1", "name": body["name"]}
-        project = self.projects.get(parts[2]) if parts[1] == "projects" else self.projects.get("prj_1")
+            new = f"prj_{len(self.projects) + 1}"
+            self.projects[new] = dict(body, env={})
+            return 200, {"id": new, "name": body["name"]}
+        if (method, path) == ("GET", "/v9/projects"):
+            return 200, {"projects": [{"id": i, "name": p["name"]} for i, p in self.projects.items()
+                                      if self.query.get("search", "") in p["name"]]}
+        project = self.projects.get(parts[2]) if parts[1] == "projects" else self.projects.get((body or {}).get("project", "prj_1"))
         if project is None:
             return 404, {}
+        if method == "GET" and path == f"/v9/projects/{parts[2]}":
+            return 200, {"id": parts[2], "name": project["name"]}
+        if method == "GET" and path.endswith("/env"):
+            return 200, {"envs": [{"key": k, "type": e["type"]} for k, e in project["env"].items()]}
         if method == "POST" and path.endswith("/env"):
+            if body["key"] in project["env"] and self.query.get("upsert") != "true":
+                return 400, {"error": {"code": "ENV_CONFLICT"}}
             project["env"][body["key"]] = body
             return 201, {"created": {"key": body["key"], "type": self.store_as or body["type"]}, "failed": []}
         if method == "POST" and path == "/v13/deployments":

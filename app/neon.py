@@ -8,6 +8,7 @@ from datetime import datetime
 
 import certifi
 import pg8000.native as pg
+import scramp
 
 import credentials
 import store
@@ -64,6 +65,8 @@ def _tx(dsn):
         c.run("COMMIT")
     except (pg.Error, OSError) as e:
         raise NeonError(_explain(e)) from None
+    except scramp.ScramException:  # how Neon answers for a database that isn't there, or a wrong password
+        raise NeonError("Neon didn't accept that login. Copy the connection string again and paste the whole line.") from None
     finally:
         if c is not None:
             with contextlib.suppress(Exception):
@@ -150,9 +153,23 @@ def _write(c, data, items):
           i=json.dumps([{"no": item["no"], "item": item, "tags": tags} for item, tags in items]))
 
 
-def write_backup(dsn):
+def _sync(c):
+    """Take in what another device saved, then save the result. The row stays locked until the transaction
+    ends, so two devices can't do this at once. Returns (what was saved, whether anything here changed)."""
+    r = c.run("SELECT data FROM public.loda_backup WHERE id = 1 FOR UPDATE")
+    changed = store.merge_online(r[0][0]) if r else False
+    data, items = store.export_data()
+    data["sync_id"] = (r and r[0][0].get("sync_id")) or secrets.token_hex(8)
+    _write(c, data, items)
+    return data, changed
+
+
+def sync(dsn):
+    """Make this device and the online copy the same. Returns whether anything here changed."""
     with _tx(dsn) as c:
-        _write(c, *store.export_data())
+        data, changed = _sync(c)
+    store.save_synced(json.loads(json.dumps(data)))
+    return changed
 
 
 def set_up(dsn, replace=False):
@@ -161,7 +178,11 @@ def set_up(dsn, replace=False):
         c.run(SCHEMA)
         if replace:
             _stop_sharing(c)
-            _write(c, *store.export_data())
+            data, items = store.export_data()
+            data["sync_id"] = secrets.token_hex(8)  # new, so other devices don't take what is missing for deleted
+            _write(c, data, items)
+    if replace:
+        store.save_synced(json.loads(json.dumps(data)))
 
 
 def _has_reader(c):
@@ -212,9 +233,12 @@ def add_share(dsn, tag_ids, all_tags):
         raise NeonError("One of those tags no longer exists.")
     link = secrets.token_urlsafe(24)  # 192 random bits
     with _tx(dsn) as c:
-        _write(c, *store.export_data())  # so the link never shows an older state
+        data, _ = _sync(c)  # so the link never shows an older state
+        if not set(tag_ids) <= store.tags().keys():
+            raise NeonError("Your tags just changed on another device. Pick them again.")
         c.run("INSERT INTO public.loda_shares (id, all_tags, tags) VALUES (:i, :a, "
               "ARRAY(SELECT jsonb_array_elements_text(CAST(:t AS jsonb))))", i=link, a=bool(all_tags), t=json.dumps(tag_ids))
+    store.save_synced(json.loads(json.dumps(data)))
     return link
 
 
@@ -239,7 +263,8 @@ def delete_all(dsn):
 
 # ---------- keeping it up to date ----------
 class Sync:
-    """Sends the full current state after each change, in the background and one at a time.
+    """Brings this device and the online copy in step: at the start, before a check and after each change.
+    In the background and one at a time.
     A failure is kept as `pending` and tried again at the next change, check or app start."""
     DELAY = 3  # seconds, so a burst of edits is one upload
 
@@ -248,6 +273,8 @@ class Sync:
         self.busy = False
         self.error = None
         self._wake = threading.Event()
+        self.taken = 0  # goes up whenever another device's changes arrived here
+        self._asked = 0
         self._new = None  # a pasted connection string waiting for "restore or replace?"
 
     # --- state ---
@@ -255,12 +282,12 @@ class Sync:
         n = store.settings().get("neon") or {}
         return {"supported": credentials.SUPPORTED, "connected": bool(n), "host": n.get("host"),
                 "backed_up_at": n.get("backed_up_at"), "pending": bool(n.get("pending")),
-                "busy": self.busy, "error": self.error}
+                "busy": self.busy, "error": self.error, "taken": self.taken}
 
     def dsn(self):
         d = credentials.load_secret("neon")
         if not d:
-            raise NeonError("The saved Neon login can't be read on this PC. Disconnect, then connect again.")
+            raise NeonError("The saved Neon login can't be read any more. Disconnect, then connect again.")
         return d
 
     def _save(self, **changes):
@@ -271,7 +298,12 @@ class Sync:
     # --- background uploads ---
     def start(self):
         threading.Thread(target=self._loop, daemon=True).start()
-        if (store.settings().get("neon") or {}).get("pending"):
+        self.look()
+
+    def look(self):
+        """See if another device changed something, at most once a minute."""
+        if store.settings().get("neon") and time.time() - self._asked > 60:
+            self._asked = time.time()
             self._wake.set()
 
     def changed(self):
@@ -298,7 +330,9 @@ class Sync:
                 return
             self.busy = True
             try:
-                write_backup(self.dsn())
+                self._asked = time.time()
+                if sync(self.dsn()):
+                    self.taken += 1
                 self.error = None
                 self._save(pending=self._wake.is_set(), backed_up_at=datetime.now().isoformat(timespec="seconds"))
             except (NeonError, store.DataError) as e:
@@ -312,14 +346,14 @@ class Sync:
     # --- connect and disconnect ---
     def connect(self, text=None, choice=None):
         """Returns {"exists": time} when the database already has a backup: call again with
-        choice "restore" or "replace". Nothing is changed or kept before that."""
+        choice "combine", "restore" or "replace". Nothing is changed or kept before that."""
         with self.lock:
             if not credentials.SUPPORTED:
                 raise NeonError("Connecting is only available on Windows.")
             if store.settings().get("neon"):
                 raise NeonError("Neon is already connected.")
             dsn = parse(text) if text is not None else self._new
-            if not dsn or choice not in (None, "restore", "replace"):
+            if not dsn or choice not in (None, "combine", "restore", "replace"):
                 raise NeonError("Paste the connection string again.")
             saved_at = existing(dsn)
             if saved_at and not choice:
@@ -329,6 +363,11 @@ class Sync:
                 data = read_backup(dsn)
                 set_up(dsn)
                 store.import_data(data)
+                store.save_synced(data)
+            elif choice == "combine":
+                set_up(dsn)
+                store.forget_synced()  # nothing agreed on yet: everything from both sides is kept
+                sync(dsn)
             else:
                 set_up(dsn, replace=True)
             credentials.save_secret("neon", dsn)
@@ -350,4 +389,5 @@ class Sync:
                 stop_sharing(self.dsn())  # if this fails the links still work, so stay connected and say so
             credentials.clear_secret("neon")
             store.save_settings(neon=None, vercel=None)
+            store.forget_synced()
             self.error = None

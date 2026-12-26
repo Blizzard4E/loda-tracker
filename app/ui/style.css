@@ -228,10 +228,9 @@ main { padding: 22px 24px 40px; max-width: 1240px; margin: 0 auto; }
 .tags { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
 .tag {
   --tc: var(--faint);
-  font-size: 11px; font-weight: 500; padding: 0 7px; line-height: 18px; border-radius: 9px;
-  color: color-mix(in srgb, var(--tc) 72%, var(--text));
-  background: color-mix(in srgb, var(--tc) 16%, transparent);
-  border: 1px solid color-mix(in srgb, var(--tc) 35%, transparent);
+  font-size: 11px; font-weight: 500; padding: 0 7px; line-height: 18px; border: 0; border-radius: 4px;
+  color: #fff;
+  background: var(--tc);
 }
 .stage { display: flex; align-items: center; font-size: 12.5px; }
 .steps { display: flex; gap: 2px; margin-top: 6px; }
@@ -391,7 +390,7 @@ pre.report {
 /* tag colour picker */
 .tagrow { padding-top: 10px; padding-bottom: 10px; flex-wrap: wrap; }
 .tagrow [data-tagedit] { cursor: pointer; }
-.tagrow .tag { font-size: 12px; line-height: 22px; padding: 0 10px; }
+.tagrow .txt .tag { display: inline-block; font-size: 12px; line-height: 22px; padding: 0 10px; color: #fff; }
 .swatches { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; max-width: 640px; }
 .sw {
   width: 20px; height: 20px; border-radius: 50%; border: 0; cursor: pointer; padding: 0;
@@ -496,8 +495,8 @@ input[type="time"] { color-scheme: inherit; }
 .modal .body ol { margin: 0 0 14px; padding-left: 18px; font-size: 13px; } .modal .body li { margin-bottom: 4px; }
 .pick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
 .pick label, .allpick { cursor: pointer; }
-.pick .tag { font-size: 13px; line-height: 28px; padding: 0 12px; border-radius: 14px; display: inline-flex; gap: 7px; align-items: center; background: none; }
-.pick .tag.on { background: color-mix(in srgb, var(--tc) 24%, transparent); border-color: var(--tc); color: var(--text); }
+.pick .tag { font-size: 13px; line-height: 28px; padding: 0 12px; border-radius: 6px; display: inline-flex; gap: 7px; align-items: center; background: var(--line); color: var(--text); }
+.pick .tag.on { background: var(--tc); color: #fff; }
 .pick .tag i { width: 12px; font-style: normal; font-size: 11px; } .pick.off { opacity: .4; }
 .allpick { display: flex; gap: 12px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line-2); margin-bottom: 4px; }
 .allpick div { flex: 1; } .allpick b { font-weight: 500; display: block; } .allpick span.d { font-size: 12.5px; color: var(--muted); }

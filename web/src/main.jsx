@@ -5,7 +5,7 @@ import { Accordion, AccordionChevron, AccordionContent, AccordionItem, Accordion
 import { Badge } from "@/components/ui/badge";
 import { IconButton } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { eventName, stage, tagsOf, timeline, when } from "./format";
+import { eventName, solidColor, stage, tagsOf, timeline, when } from "./format";
 import "./index.css";
 
 function ThemeButton({ className }) {
@@ -21,7 +21,7 @@ function ThemeButton({ className }) {
 
 const Tags = ({ tags, className }) => (
   <span className={cn("flex flex-wrap gap-1.5", className)}>
-    {tags.map((t) => <Badge key={t.name + t.color} variant="tag" style={{ "--tc": t.color }}>{t.name}</Badge>)}
+    {tags.map((t) => <Badge key={t.name + t.color} variant="tag" style={{ "--tc": solidColor(t.color) }}>{t.name}</Badge>)}
   </span>
 );
 

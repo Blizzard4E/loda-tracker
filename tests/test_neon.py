@@ -134,7 +134,7 @@ class NeonDownTests(DataCase):
                 if not api.check["running"]:
                     break
                 neon.time.sleep(0.05)
-        self.assertEqual((api.check["ok"], api.check["lines"]), (True, ["checked"]))
+        self.assertEqual((api.check["ok"], api.check["lines"][-1:]), (True, ["checked"]))
         self.assertEqual(api.save_order("NEW1", "x", ["TagA"]), {"ok": True, "no": "NEW1"})
         self.assertEqual(api.delete_order("NEW1"), {"ok": True})
         return api
@@ -225,6 +225,122 @@ class DatabaseTests(DataCase):
         self.assertEqual(other.connect(choice="restore"), {"ok": True})
         self.assertEqual((store.orders(), store.tags()), want)
         self.assertIn("LOCAL", next(self.dir.glob("before-restore-*/orders.json")).read_text())
+
+    def device(self, name):
+        """Switch to another device's data folder."""
+        folder = self.dir / name
+        folder.mkdir(exist_ok=True)
+        for k, f in FILES.items():
+            setattr(store, k, str(folder / f))
+        credentials.PATH = str(folder / "login.bin")
+        store.prepare()
+        return self.syncs.setdefault(name, neon.Sync())
+
+    def two(self):
+        """A PC with the usual orders and a phone that joined it."""
+        self.syncs = {}
+        self.device("pc")
+        self.fill()
+        self.device("pc").connect(DSN)
+        phone = self.device("phone")
+        self.assertIn("exists", phone.connect(DSN))
+        phone.connect(choice="combine")
+
+    def on(self, name):
+        s = self.device(name)
+        s.upload()
+        self.assertIsNone(s.error)
+        return store.orders(), {t["name"] for t in store.tags().values()}
+
+    def test_two_devices_stay_in_step(self):
+        self.two()
+        stage = lambda: {i["no"]: i["stage"] for i in store.view()["items"]}
+        self.assertEqual(stage()["BOTH"], "ready")  # known here without the message, which stays on the PC
+        self.assertNotIn(SECRET_PLACE, json.dumps(neon.read_backup(DSN)["latest"]["packages"][0].get("ready_since")))
+        # different things changed on both before either synced
+        store.upsert_order("ONLYB", "Phone name", None)
+        store.upsert_order("FROMPHONE", "New", ["TagA", "Same"])
+        store.delete_order("GONE")
+        self.device("pc")
+        store.upsert_order("ONLYB", None, ["TagA"])
+        store.upsert_order("FROMPC", "New too", ["Same"])
+        store.rename_tag(self.ids["TagB"], "Renamed")
+        for d in ("phone", "pc", "phone"):
+            o, names = self.on(d)
+        for d in ("pc", "phone"):
+            o, names = self.on(d)
+            self.assertEqual((o["ONLYB"]["name"], o["ONLYB"]["tags"]), ("Phone name", [self.ids["TagA"]]), d)
+            self.assertLessEqual({"FROMPHONE", "FROMPC"}, set(o))
+            self.assertNotIn("GONE", o)
+            self.assertEqual(names, {"TagA", "Renamed", "Same"})  # one "Same", made on both
+            self.assertEqual(o["FROMPHONE"]["tags"][0], o["FROMPC"]["tags"][0])
+            self.assertEqual(len(store.tags()), 3)
+            self.assertEqual(stage()["BOTH"], "ready")
+        self.device("pc")
+        self.assertIn("pickup_notice", next(p for p in store._read(store.LATEST, {})["packages"] if p["no"] == "BOTH"))
+
+    def test_same_order_changed_on_both_or_deleted_on_one(self):
+        self.two()
+        store.upsert_order("BOTH", "From phone", None)
+        store.upsert_order("PLAIN", "Still wanted", None)
+        self.on("phone")
+        self.device("pc")
+        store.upsert_order("BOTH", "From PC", None)
+        store.delete_order("PLAIN")
+        self.on("pc")
+        o, _ = self.on("phone")
+        self.assertEqual((o["BOTH"]["name"], o["PLAIN"]["name"]), ("From PC", "Still wanted"))
+
+    def test_newest_check_wins_and_failed_syncs_lose_nothing(self):
+        self.two()
+        with patch.object(store, "datetime", wraps=store.datetime) as d:
+            d.now.return_value = neon.datetime(2030, 1, 1)
+            store.save_check([{"no": "NEWBOX", "state": "Warehousing", "record_time": "2029-12-01 10:00", "timeline": []}])
+        with patch.object(neon, "_write", side_effect=OSError("network gone")):
+            self.device("phone").upload()
+        self.assertIn("can't be reached", self.device("phone").error)
+        self.on("phone")
+        o, _ = self.on("pc")
+        self.assertIn("NEWBOX", o)
+        self.assertEqual(store.checked_at(), "2030-01-01T00:00:00")
+
+    def test_replacing_online_deletes_nothing_on_the_other_device(self):
+        self.two()
+        self.device("phone").disconnect()
+        for no in list(store.orders()):
+            store.delete_order(no)
+        self.device("phone").connect(DSN)
+        self.device("phone").connect(choice="replace")
+        self.assertEqual(neon.read_backup(DSN)["orders"], {})
+        o, names = self.on("pc")
+        self.assertEqual(set(o), {"BOTH", "ONLYB", "PLAIN", "GONE"})
+        self.assertLessEqual({"TagA", "TagB"}, names)
+
+    def test_sharing_page_is_known_on_both(self):
+        self.two()
+        page = {"url": "https://a.vercel.app", "project": "p"}
+        self.device("pc")
+        store.save_settings(vercel=page)
+        self.on("pc"); self.on("phone")
+        self.assertEqual(store.settings()["vercel"], page)
+        link = neon.add_share(DSN, [self.ids["TagA"]], False)
+        self.assertEqual([s["id"] for s in neon.shares(DSN)], [link])
+        store.save_settings(vercel=None)
+        self.on("phone"); self.on("pc")
+        self.assertIsNone(store.settings()["vercel"])
+
+    def test_no_check_when_the_other_device_did_it(self):
+        import main
+        self.two()
+        api = main.Api()
+        with patch.object(main.subprocess, "Popen") as started:
+            api.run_check(done_since="2020-01-01T00:00:00")
+            for _ in range(200):
+                if not api.check["running"]:
+                    break
+                neon.time.sleep(0.05)
+        started.assert_not_called()
+        self.assertTrue(api.check["ok"])
 
     def test_replace_overwrites_and_ends_old_links(self):
         self.sync.connect(DSN)

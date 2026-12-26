@@ -360,6 +360,10 @@ def collected(timeline):
                for e in timeline)
 
 
+def _ready_since(p):
+    return p["pickup_notice"]["time"] if p.get("pickup_notice") else p.get("ready_since")
+
+
 def save_check(packages):
     """Store a finished check. Packages found in Loda but not in your list are
     added unnamed, so nothing is missed. Returns which ones are new / changed."""
@@ -377,13 +381,18 @@ def save_check(packages):
                     and all(not e.get("shipment") or e["shipment"].upper() == saved["box"]
                             for e in p.get("timeline", []))):
                 p["pickup_notice"] = saved
-            if p.get("pickup_notice") and describe(p)["stage"] == "picked":
-                del p["pickup_notice"]
+            elif (old and old.get("ready_since") and not p.get("pickup_notice") and p.get("state") != "Waiting for storage"
+                    and p.get("record_time") == old.get("record_time")):
+                p["ready_since"] = old["ready_since"]  # the other device saw the message
+            if _ready_since(p) and describe(p)["stage"] == "picked":
+                p.pop("pickup_notice", None)
+                p.pop("ready_since", None)
             if old is None:
                 new.append(p["no"])
                 p["changed_at"] = now
             elif (_real_steps(old) != _real_steps(p) or old.get("state") != p.get("state")
-                  or old.get("pickup_notice") != p.get("pickup_notice")):
+                  or _ready_since(old) != _ready_since(p)
+                  or (old.get("pickup_notice") and old["pickup_notice"] != p.get("pickup_notice"))):
                 changed.append(p["no"])
                 p["changed_at"] = now
             else:
@@ -397,6 +406,10 @@ def save_check(packages):
                 o[p["no"]] = {"name": "", "tags": [], "added": now, "auto": True}
         _write(ORDERS, o)
     return {"new": new, "changed": changed}
+
+
+def checked_at():
+    return _read(LATEST, {}).get("checked_at")
 
 
 def record_run(run_id, ok):
@@ -461,7 +474,7 @@ def describe(p):
     notice = p.get("pickup_notice")
     if card_stage == "picked" or collected(real):
         stage = "picked"
-    elif notice:
+    elif _ready_since(p):
         stage = "ready"
     elif card_stage == "arrived":
         stage = "arrived"
@@ -474,6 +487,7 @@ def describe(p):
         "steps_total": len(STEPS),
         "latest": latest,
         "pickup_notice": notice if stage == "ready" else None,
+        "ready_since": _ready_since(p) if stage == "ready" else None,
         "eta": est["time"][:10] if est and est["time"] > now and stage in ("china", "transit") else None,
         "shipment": next((e.get("shipment") for e in tl if e.get("shipment")), None),
     }
@@ -514,7 +528,7 @@ def view():
 
 # ---------- what may leave this PC (see neon.py) ----------
 BACKUP_SETTINGS = ("theme", "filter", "check_times", "retries", "vercel")
-BACKUP_PACKAGE = ("no", "state", "record_time", "changed_at", "timeline")  # so never pickup_notice
+BACKUP_PACKAGE = ("no", "state", "record_time", "changed_at", "timeline", "ready_since")  # so never pickup_notice
 SHARED_ITEM = ("no", "name", "stage", "step", "steps_total", "eta", "changed_at")
 
 
@@ -542,6 +556,9 @@ def export_data():
     with _lock:
         s, latest = settings(), _load(LATEST)
         packages = [{k: p[k] for k in BACKUP_PACKAGE if k in p} for p in latest.get("packages", [])]
+        for p, mine in zip(packages, latest.get("packages", [])):
+            if mine.get("pickup_notice"):
+                p["ready_since"] = mine["pickup_notice"]["time"]  # that it is ready, not where or which box
         return {
             "version": DATA_VERSION,
             "checked_at": latest.get("checked_at"),
@@ -552,13 +569,12 @@ def export_data():
         }, shared_items()
 
 
-def import_data(data):
-    """Replace the orders, tags and results here with a backup from export_data(). Copies of the
-    current files are kept in a dated folder first."""
+def _checked(data):
+    """(orders, tags, latest, settings) of an online backup, or raises DataError."""
     try:
         version, o, t, latest, s = (data[k] for k in ("version", "orders", "tags", "latest", "settings"))
         if version > DATA_VERSION:
-            raise DataError("That backup was saved by a newer Loda Tracker. Install the latest version, then restore it.")
+            raise DataError("That backup was saved by a newer Loda Tracker. Install the latest version on this device too.")
         ok = (version == DATA_VERSION and all(isinstance(x, dict) for x in (o, t, latest, s))
               and all(isinstance(x["name"], str) and _good_color(x["color"]) for x in t.values())
               and {i for order in o.values() for i in order["tags"]} <= t.keys()
@@ -566,7 +582,14 @@ def import_data(data):
     except (KeyError, TypeError, AttributeError):
         ok = False
     if not ok:
-        raise DataError("The online backup is damaged, so nothing was restored.")
+        raise DataError("The online backup is damaged, so it can't be used.")
+    return o, t, latest, s
+
+
+def import_data(data):
+    """Replace the orders, tags and results here with a backup from export_data(). Copies of the
+    current files are kept in a dated folder first."""
+    o, t, latest, s = _checked(data)
     with _lock:
         folder = os.path.join(os.path.dirname(ORDERS), "before-restore-" + datetime.now().strftime("%Y%m%d-%H%M%S"))
         try:
@@ -588,3 +611,104 @@ def import_data(data):
         except OSError as e:
             raise DataError(f"The backup could not be restored ({e.strerror or 'disk error'}). "
                             f"What was here before is in the data folder, in {os.path.basename(folder)}.") from None
+
+
+# ---------- in step with another device (see neon.py) ----------
+def _synced():
+    """Orders and tags as they were after the last sync. Always beside the orders it belongs to."""
+    return os.path.join(os.path.dirname(ORDERS), "synced.json")
+
+
+def _merge(base, mine, theirs):
+    """What both sides want, compared with what they last agreed on. A change on one side counts; if both
+    changed the same thing, mine does. Something changed here and deleted there, or the reverse, stays."""
+    out = {}
+    for k in {**theirs, **mine}:
+        b, m, t = base.get(k), mine.get(k), theirs.get(k)
+        if m == t or t == b:
+            v = m
+        elif m == b:
+            v = t
+        elif isinstance(m, dict) and isinstance(t, dict):
+            v = _merge(b if isinstance(b, dict) else {}, m, t)
+        else:
+            v = t if m is None else m
+        if v is not None:
+            out[k] = v
+    return out
+
+
+def _one_tag_per_name(t, theirs):
+    """Both devices can make a tag with the same name. Keep the one that is online already, as links use its
+    ID. Returns {dropped ID: kept ID}."""
+    moved, names = {}, {}
+    for i in sorted(t, key=lambda i: (i not in theirs, i)):
+        name = t[i]["name"]
+        if name not in names:
+            names[name] = i
+        elif i not in theirs:
+            moved[i] = names[name]
+        else:  # both may be in links: tell them apart instead
+            n = 2
+            while f"{name} ({n})" in names or any(x["name"] == f"{name} ({n})" for x in t.values()):
+                n += 1
+            t[i]["name"] = f"{name} ({n})"
+            names[t[i]["name"]] = i
+    for i in moved:
+        del t[i]
+    return moved
+
+
+def merge_online(data):
+    """Bring what the other device saved into the data here. Returns whether anything here changed."""
+    theirs_o, theirs_t, theirs_latest, theirs_s = _checked(data)
+    with _lock:
+        base = _load(_synced())
+        if base.get("sync_id") != data.get("sync_id"):
+            base = {}  # another or a replaced backup: nothing was agreed on yet, so nothing gets deleted
+        mine_o, mine_t, latest, s = orders(), tags(), _load(LATEST), settings()
+        t = _merge(base.get("tags", {}), mine_t, theirs_t)
+        o = _merge(base.get("orders", {}), mine_o, theirs_o)
+        t = {**{i: x for i, x in {**mine_t, **theirs_t}.items() if any(i in y["tags"] for y in o.values())}, **t}
+        moved = _one_tag_per_name(t, theirs_t)
+        for order in o.values():
+            order["tags"] = list(dict.fromkeys(moved.get(i, i) for i in order["tags"]))
+        changed = False
+        if t != mine_t:
+            _write_tags({**mine_t, **t})  # first both: a crash in between must not leave orders without their tags
+            changed = True
+        if o != mine_o:
+            _write(ORDERS, o)
+            changed = True
+        if t != mine_t:
+            _write_tags(t)
+        if (theirs_latest.get("checked_at") or "") > (latest.get("checked_at") or ""):
+            known = {p["no"]: p for p in latest.get("packages", [])}
+            for p in theirs_latest["packages"]:
+                notice = known.get(p["no"], {}).get("pickup_notice")
+                if notice and notice["time"] == p.get("ready_since"):
+                    p["pickup_notice"] = notice
+            _write(LATEST, theirs_latest)
+            changed = True
+        page, other = s["vercel"], theirs_s.get("vercel")  # taken whole: never one's address with the other's project
+        if page == base.get("vercel") or not page and not base:
+            page = other
+        flt = s["filter"]
+        if page != s["vercel"] or flt.get("tag") in moved:
+            _write(SETTINGS, dict(_load(SETTINGS), vercel=page, filter=dict(flt, tag=moved.get(flt.get("tag"), flt.get("tag")))))
+            changed = True
+    return changed
+
+
+def save_synced(data):
+    """Remember what both sides have now."""
+    with _lock:
+        _write(_synced(), {"sync_id": data.get("sync_id"), "orders": data["orders"], "tags": data["tags"],
+                        "vercel": data["settings"].get("vercel")})
+
+
+def forget_synced():
+    try:
+        os.remove(_synced())
+    except FileNotFoundError:
+        pass
