@@ -3,7 +3,7 @@
     main.py               open the app
     main.py --run-check   run one check (the app starts this as a separate process)
 """
-import base64, functools, http.server, json, os, socket, socketserver, subprocess, sys, threading, time, zipfile
+import base64, functools, html, http.server, json, os, socket, socketserver, subprocess, sys, threading, time, zipfile
 from datetime import datetime
 
 HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
@@ -68,6 +68,22 @@ Ports 47813&ndash;47823 are all in use by other programs. Enter another free por
 <script>async function go(){const v=parseInt(document.getElementById('p').value,10);
 const r=await pywebview.api.use_port(v);if(r!==true)document.getElementById('e').textContent=r;}</script>
 </div></body></html>"""
+
+
+DATA_PAGE = """<!doctype html><html><head><meta charset="utf-8"><style>
+body{font:14px -apple-system,'Segoe UI',sans-serif;background:#151514;color:#ecebe7;display:grid;place-items:center;height:100vh;margin:0}
+.box{background:#1d1d1b;border:1px solid #31302d;border-radius:10px;padding:28px 30px;width:380px}
+h1{font-size:16px;margin:0 0 8px}p{color:#a19d95;margin:0 0 14px;line-height:1.45}
+button{font:inherit;padding:8px 14px;border:0;border-radius:6px;background:#f0883e;color:#1d1209;font-weight:500;cursor:pointer}
+</style></head><body><div class="box"><h1>Loda Tracker can't open your data</h1><p><b>%s</b></p>
+<p>Your files are still in the data folder. Close this window, and send the folder's
+orders.json, tags.json and settings.json to whoever helps you with Loda Tracker.</p>
+<button onclick="pywebview.api.reveal()">Open data folder</button></div></body></html>"""
+
+
+class DataPageApi:
+    def reveal(self):
+        Api.reveal_data(self)
 
 
 # ---------- the API the page calls ----------
@@ -387,7 +403,7 @@ class Api:
             if old_no and old_no != no:
                 store.delete_order(old_no)
             return {"ok": True, "no": store.upsert_order(no, name, tags)}
-        except ValueError as e:
+        except (ValueError, store.DataError) as e:
             return {"error": str(e)}
 
     def delete_order(self, no):
@@ -399,10 +415,24 @@ class Api:
         return {"ok": True}
 
     def save_settings(self, changes):
-        allowed = {k: v for k, v in changes.items() if k in ("theme", "tag_colors", "retries")}
+        allowed = {k: v for k, v in changes.items() if k in ("theme", "retries")}
         if "retries" in allowed:
             allowed["retries"] = max(0, min(3, int(allowed["retries"])))
         store.save_settings(**allowed)
+        return {"ok": True}
+
+    def rename_tag(self, tag_id, name):
+        try:
+            store.rename_tag(tag_id, name)
+        except (ValueError, store.DataError) as e:
+            return {"error": str(e)}
+        return {"ok": True}
+
+    def set_tag_color(self, tag_id, color):
+        try:
+            store.set_tag_color(tag_id, color)
+        except (ValueError, store.DataError) as e:
+            return {"error": str(e)}
         return {"ok": True}
 
     # --- errors ---
@@ -606,6 +636,14 @@ def main():
     webview.settings["DRAG_REGION_DIRECT_TARGET_ONLY"] = True  # buttons in the top bar stay clickable
     _start_logging()
     print("starting, platform", sys.platform, "frozen", getattr(sys, "frozen", False), flush=True)
+    try:
+        store.prepare()
+    except store.DataError as e:
+        print("data not opened:", e, flush=True)
+        webview.create_window("Loda Tracker", html=DATA_PAGE % html.escape(str(e)), js_api=DataPageApi(),
+                              width=560, height=420, background_color="#151514")
+        webview.start()
+        return
     api = Api()
     at_login = "--at-login" in sys.argv
     port = pick_port()

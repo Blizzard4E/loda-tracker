@@ -31,14 +31,20 @@ const TAG_PALETTE = [
   "#3e9ff0", "#3e63dd", "#6e56cf", "#8e4ec6", "#ab4aba", "#d6409f", "#e93d82", "#ff7f7f",
   "#c2864a", "#978365", "#6b8e23", "#d4a017", "#7fa7ff", "#8b8d98",
 ];
-function tagColor(t) {
-  const custom = S.view && S.view.settings.tag_colors && S.view.settings.tag_colors[t];
-  if (custom) return custom;
+// tags are {id, name, color, used}; orders and the filter hold IDs
+const tagOf = (id) => S.view.tags.find((t) => t.id === id) || { id, name: "", color: "#8b8d98" };
+const usedTags = () => S.view.tags.filter((t) => t.used);
+function nameColor(t) {  // a name being typed: its tag's colour, or the one it will get
+  const known = S.view.tags.find((x) => x.name === t);
+  if (known) return known.color;
   let n = 0;
   for (const ch of t.toLowerCase()) n = (n * 31 + ch.codePointAt(0)) >>> 0;
   return TAG_PALETTE[n % TAG_PALETTE.length];
 }
-function tagChip(t, extra = "") { return `<span class="tag" style="--tc:${tagColor(t)}" ${extra}>${esc(t)}</span>`; }
+function tagChip(id, extra = "") {
+  const t = tagOf(id);
+  return `<span class="tag" style="--tc:${esc(t.color)}" ${extra}>${esc(t.name)}</span>`;
+}
 
 /* ---------- helpers ---------- */
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -326,7 +332,7 @@ function filtered() {
       if (!allowed.includes(i.stage)) return false;
     }
     if (f.tag && !i.tags.includes(f.tag)) return false;
-    if (q && !(`${i.name} ${i.no} ${i.tags.join(" ")}`.toLowerCase().includes(q))) return false;
+    if (q && !(`${i.name} ${i.no} ${i.tags.map((t) => tagOf(t).name).join(" ")}`.toLowerCase().includes(q))) return false;
     return true;
   });
   const by = {
@@ -354,7 +360,7 @@ function renderOrders() {
 
   return h`
     <section class="stats">
-      ${card("all", "Tracked", total, `${v.tags.length} tag${v.tags.length === 1 ? "" : "s"} in use`)}
+      ${card("all", "Tracked", total, `${usedTags().length} tag${usedTags().length === 1 ? "" : "s"} in use`)}
       ${card("moving", "On the way", c.china + c.transit, `${c.china} still in China`, "var(--st-transit)")}
       ${card("waiting", "Arrived, not picked up", c.arrived + c.ready, `${c.ready} ready for pickup`, "var(--st-ready)")}
       ${card("picked", "Picked up", c.picked, "done", "var(--st-picked)")}
@@ -365,7 +371,7 @@ function renderOrders() {
       <div class="seg">${segs.map(([k, l]) => `<button data-stage="${k}" class="${f.stage === k ? "on" : ""}">${l}</button>`).join("")}</div>
       <select class="input" id="tagFilter">
         <option value="">All tags</option>
-        ${v.tags.map((t) => `<option ${f.tag === t ? "selected" : ""}>${esc(t)}</option>`).join("")}
+        ${v.tags.filter((t) => t.used || t.id === f.tag).map((t) => `<option value="${esc(t.id)}" ${f.tag === t.id ? "selected" : ""}>${esc(t.name)}</option>`).join("")}
       </select>
       <select class="input" id="sortSel">
         ${[["updated", "Recently changed"], ["progress", "By progress"], ["name", "By name"], ["added", "Recently added"]]
@@ -513,20 +519,20 @@ function editorFields(i) {
     <label class="field"><span>Tracking number</span><input class="input mono" id="fNo" value="${esc(i ? i.no : "")}" placeholder="e.g. 79000000000000"></label>
     <div class="field"><span>Tags</span>
       <div class="taginput" id="tagBox"><input id="tagIn" placeholder="Add a tag, press Enter" list="tagList"></div>
-      <datalist id="tagList">${S.view.tags.map((t) => `<option value="${esc(t)}">`).join("")}</datalist>
+      <datalist id="tagList">${usedTags().map((t) => `<option value="${esc(t.name)}">`).join("")}</datalist>
       <div class="hint">Click a tag to remove it.</div>
     </div>`;
 }
 
 function bindEditor(i) {
-  let tags = i ? [...i.tags] : [];
+  let tags = i ? i.tags.map((t) => tagOf(t).name) : [];  // names, as typed
   const box = document.getElementById("tagBox"), inp = document.getElementById("tagIn");
   const draw = () => {
     box.querySelectorAll(".tag").forEach((t) => t.remove());
     tags.forEach((t, n) => {
       const el = document.createElement("span");
       el.className = "tag"; el.textContent = t; el.title = "Remove";
-      el.style.setProperty("--tc", tagColor(t));
+      el.style.setProperty("--tc", nameColor(t));
       el.onclick = () => { tags.splice(n, 1); draw(); };
       box.insertBefore(el, inp);
     });
@@ -702,15 +708,12 @@ function renderSettings() {
         </div></div>
     </div>
     <div class="panel">
-      <div class="panel-row"><div class="txt"><b>Tag colours</b><span>${S.view.tags.length ? "Click a tag to change its colour." : "Tags you add to orders appear here."}</span></div></div>
+      <div class="panel-row"><div class="txt"><b>Tags</b><span>${S.view.tags.length
+        ? "Click a tag to rename it or change its colour. Orders follow the new name." : "Tags you add to orders appear here."}</span></div></div>
       ${S.view.tags.map((t) => h`
         <div class="panel-row tagrow">
-          <div class="txt">${tagChip(t, `data-tagedit="${esc(t)}" style="--tc:${tagColor(t)};cursor:pointer"`)}</div>
-          ${S.editTag === t ? h`<div class="swatches">
-            ${TAG_PALETTE.map((c) => `<button class="sw ${tagColor(t) === c ? "on" : ""}" style="background:${c}" data-sw="${c}" title="${c}"></button>`).join("")}
-            <label class="sw custom" title="Custom colour"><input type="color" id="swCustom" value="${tagColor(t)}"></label>
-            <button class="btn ghost small" id="swReset">Auto</button>
-          </div>` : `<span class="faint mono" style="font-size:11px">${esc(tagColor(t))}</span>`}
+          <div class="txt">${tagChip(t.id, `data-tagedit="${esc(t.id)}"`)}</div>
+          ${t.used ? "" : `<span class="faint" style="font-size:12px">Not on any order</span>`}
         </div>`).join("")}
     </div>
     <div class="panel">
@@ -786,12 +789,43 @@ function openLogin() {
   setTimeout(() => document.getElementById("loginUser").focus(), 0);
 }
 
-async function setTagColor(t, c) {
-  const tc = Object.assign({}, S.view.settings.tag_colors || {});
-  if (c) tc[t] = c; else delete tc[t];
-  S.view.settings.tag_colors = tc;
-  await api.save_settings({ tag_colors: tc });
-  render();
+/* in the overlay: the page redraws every second during a check and would wipe typing */
+function openTag(id) {
+  const t = tagOf(id);
+  $overlay.innerHTML = h`<div class="scrim" id="scrim"></div>
+    <form class="modal" id="tagForm">
+      <h2>Edit tag</h2>
+      <div class="body">
+        <label class="field"><span>Name</span><input class="input" id="tagName" value="${esc(t.name)}" autocomplete="off"></label>
+        <div class="field"><span>Colour</span><div class="swatches">
+          ${TAG_PALETTE.map((c) => `<button type="button" class="sw" style="background:${c}" data-sw="${c}" title="${c}"></button>`).join("")}
+          <label class="sw custom" title="Custom colour"><input type="color" id="swCustom" value="${esc(t.color)}"></label>
+          <button type="button" class="btn ghost small" id="swReset">Auto</button></div></div>
+      </div>
+      <div class="foot"><span class="error-text" id="formErr" style="flex:1;align-self:center"></span>
+        <button type="button" class="btn" id="cancel">Cancel</button><button class="btn primary">Save</button></div>
+    </form>`;
+  let color = t.color;  // null: automatic
+  const mark = () => {
+    $overlay.querySelectorAll("[data-sw]").forEach((b) => b.classList.toggle("on", b.dataset.sw === color));
+    $overlay.querySelector(".sw.custom").classList.toggle("on", !!color && !TAG_PALETTE.includes(color));
+  };
+  mark();
+  $overlay.querySelectorAll("[data-sw]").forEach((b) => (b.onclick = () => { color = b.dataset.sw; mark(); }));
+  const custom = document.getElementById("swCustom"), auto = document.getElementById("swReset");
+  custom.oninput = () => { color = custom.value; mark(); };
+  auto.onclick = () => { color = null; mark(); };
+  document.getElementById("scrim").onclick = closeOverlay;
+  document.getElementById("cancel").onclick = closeOverlay;
+  document.getElementById("tagForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const name = document.getElementById("tagName").value;
+    let r = name.trim() === t.name ? {} : await api.rename_tag(id, name);
+    if (!r.error && color !== t.color) r = await api.set_tag_color(id, color);
+    if (r.error) { document.getElementById("formErr").textContent = r.error; return; }
+    closeOverlay(); await loadView(); render();
+  };
+  setTimeout(() => document.getElementById("tagName").focus(), 0);
 }
 
 function bindSettings() {
@@ -800,14 +834,7 @@ function bindSettings() {
     await api.save_settings({ retries: n });
     S.view.settings.retries = n; render();
   }));
-  $app.querySelectorAll("[data-tagedit]").forEach((el) => (el.onclick = () => {
-    S.editTag = S.editTag === el.dataset.tagedit ? null : el.dataset.tagedit; render();
-  }));
-  $app.querySelectorAll("[data-sw]").forEach((el) => (el.onclick = () => setTagColor(S.editTag, el.dataset.sw)));
-  const cu = document.getElementById("swCustom");
-  if (cu) cu.onchange = (e) => setTagColor(S.editTag, e.target.value);
-  const rs = document.getElementById("swReset");
-  if (rs) rs.onclick = () => setTagColor(S.editTag, null);
+  $app.querySelectorAll("[data-tagedit]").forEach((el) => (el.onclick = () => openTag(el.dataset.tagedit)));
   $app.querySelectorAll("[data-theme-set]").forEach((b) => (b.onclick = async () => {
     const t = b.dataset.themeSet;
     await api.save_settings({ theme: t });

@@ -383,6 +383,7 @@ pre.report {
 
 /* tag colour picker */
 .tagrow { padding-top: 10px; padding-bottom: 10px; flex-wrap: wrap; }
+.tagrow [data-tagedit] { cursor: pointer; }
 .tagrow .tag { font-size: 12px; line-height: 22px; padding: 0 10px; }
 .swatches { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; max-width: 640px; }
 .sw {

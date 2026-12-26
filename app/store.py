@@ -1,6 +1,6 @@
 """Loda Tracker data: your orders (names, tags), the latest check results,
 settings and run history. Plain JSON files in the app's data folder."""
-import json, os, threading
+import json, os, re, sys, threading, time, uuid
 from datetime import datetime
 
 import android
@@ -12,7 +12,57 @@ HISTORY = os.path.join(DIR, "history.jsonl")
 SETTINGS = os.path.join(DIR, "settings.json")
 RUNLOG = os.path.join(DIR, "runs.jsonl")
 ERRSTATE = os.path.join(DIR, "errors.json")  # which failed runs were removed, seen, or fixed by a retry
-_lock = threading.Lock()
+TAGS = os.path.join(DIR, "tags.json")
+DATA_VERSION = 2  # 2: tags are records with an ID; orders and the filter hold tag IDs, not names
+
+
+class DataError(RuntimeError):
+    """The saved data can't be used safely. The message is shown to the user as it is."""
+
+
+class _DataLock:
+    """One writer at a time, across threads and across the app and the --run-check process."""
+    def __init__(self):
+        self._thread = threading.Lock()
+        self._file = None
+
+    def __enter__(self):
+        self._thread.acquire()
+        try:
+            f = open(os.path.join(os.path.dirname(ORDERS), "data.lock"), "a+b")
+            end = time.time() + 30
+            while True:
+                try:
+                    if sys.platform == "win32":
+                        import msvcrt
+                        f.seek(0)
+                        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    if time.time() > end:
+                        f.close()
+                        raise DataError("Loda Tracker's data is in use by another program. Try again in a moment.")
+                    time.sleep(0.05)
+            self._file = f
+        except BaseException:
+            self._thread.release()
+            raise
+
+    def __exit__(self, *exc):
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+                self._file.seek(0)
+                msvcrt.locking(self._file.fileno(), msvcrt.LK_UNLCK, 1)
+            self._file.close()  # also unlocks on the Mac
+        finally:
+            self._thread.release()
+
+
+_lock = _DataLock()
 
 # The 11 tracking steps, in order, and the stage each belongs to.
 STEPS = [
@@ -55,11 +105,42 @@ def _read(path, default):
         return default
 
 
-def _write(path, data):
+def _load(path):
+    """Like _read, for files that must never be mistaken for empty: a missing file is {},
+    but one that is there and can't be read raises DataError."""
+    for n in range(5):
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                raise ValueError
+            return data
+        except FileNotFoundError:
+            return {}
+        except ValueError:
+            raise DataError(f"{os.path.basename(path)} is damaged and can't be read. Nothing was changed.") from None
+        except OSError:
+            time.sleep(0.1)  # e.g. a virus scanner has it open for a moment
+    raise DataError(f"{os.path.basename(path)} can't be opened. Nothing was changed.")
+
+
+def _write_bytes(path, raw):
     tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-    os.replace(tmp, path)
+    with open(tmp, "wb") as f:
+        f.write(raw)
+        f.flush()
+        os.fsync(f.fileno())
+    for n in range(20):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:  # Windows: another process is reading the old file right now
+            if n == 19:
+                raise
+            time.sleep(0.05)
+
+
+def _write(path, data):
+    _write_bytes(path, json.dumps(data, indent=2, ensure_ascii=False).encode("utf-8"))
 
 
 # ---------- settings ----------
@@ -70,7 +151,6 @@ DEFAULT_SETTINGS = {
     "schedule_since": None,   # when the times were last changed
     "last_auto_attempt": None,
     "theme": "dark",
-    "tag_colors": {},
     "tray_hint_shown": False,
     "login_failures": 0,  # saved login: tries in a row that did not get in
     "retries": 1,  # scheduled checks: tries again this many times before it counts as failed
@@ -79,7 +159,7 @@ DEFAULT_SETTINGS = {
 
 def settings():
     s = dict(DEFAULT_SETTINGS)
-    s.update(_read(SETTINGS, {}))
+    s.update(_load(SETTINGS))
     return s
 
 
@@ -91,12 +171,138 @@ def save_settings(**changes):
         return s
 
 
+# ---------- tags ----------
+TAG_PALETTE = [  # same list and order as in ui/app.js
+    "#e5484d", "#f76b15", "#ffb224", "#e2c044", "#a3c94a", "#4cc38a", "#12a594", "#05a2c2",
+    "#3e9ff0", "#3e63dd", "#6e56cf", "#8e4ec6", "#ab4aba", "#d6409f", "#e93d82", "#ff7f7f",
+    "#c2864a", "#978365", "#6b8e23", "#d4a017", "#7fa7ff", "#8b8d98",
+]
+
+
+def auto_color(name):
+    """The colour a tag gets by itself. 1.0.x worked it out in the page from the name; same sum here."""
+    n = 0
+    for ch in name.lower():
+        n = (n * 31 + ord(ch)) % 2**32
+    return TAG_PALETTE[n % len(TAG_PALETTE)]
+
+
+def _good_color(c):
+    return isinstance(c, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", c)
+
+
+def tags():
+    """{id: {"name", "color"}}"""
+    return _load(TAGS).get("tags", {})
+
+
+def _write_tags(t):
+    _write(TAGS, {"version": DATA_VERSION, "tags": t})
+
+
+def _tag_id(t, name):
+    """The ID of the tag with exactly this name, adding it to `t` if there is none."""
+    for i, tag in t.items():
+        if tag["name"] == name:
+            return i
+    i = str(uuid.uuid4())
+    t[i] = {"name": name, "color": auto_color(name)}
+    return i
+
+
+def rename_tag(tag_id, name):
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("Enter a name.")
+    with _lock:
+        t = tags()
+        if tag_id not in t:
+            raise ValueError("That tag no longer exists.")
+        if any(i != tag_id and tag["name"] == name for i, tag in t.items()):
+            raise ValueError(f"You already have a tag called {name}.")
+        t[tag_id]["name"] = name
+        _write_tags(t)
+
+
+def set_tag_color(tag_id, color):
+    """color None: back to the automatic one."""
+    if color is not None and not _good_color(color):
+        raise ValueError("That isn't a colour.")
+    with _lock:
+        t = tags()
+        if tag_id not in t:
+            raise ValueError("That tag no longer exists.")
+        t[tag_id]["color"] = color or auto_color(t[tag_id]["name"])
+        _write_tags(t)
+
+
+# ---------- getting the data ready ----------
+def prepare():
+    """Call before anything reads orders. Moves 1.0.x data (tags as names) to tag IDs, or raises
+    DataError and leaves the files alone. Safe to run twice, from two processes, and after a crash."""
+    with _lock:
+        s, o, tag_file = _load(SETTINGS), _load(ORDERS), _load(TAGS)
+        version = s.get("data_version", 1)
+        if max(version, tag_file.get("version", 1)) > DATA_VERSION:
+            raise DataError("This data was saved by a newer Loda Tracker. Install the latest version to open it.")
+        t = tag_file.get("tags", {})
+        try:
+            named = {x for order in o.values() for x in order.get("tags", [])}
+            ok = all(isinstance(x, str) for x in named) and all(isinstance(x["name"], str) for x in t.values())
+        except (AttributeError, KeyError, TypeError):
+            ok = False
+        if not ok:
+            raise DataError("orders.json or tags.json has something unexpected in it. Nothing was changed.")
+        if version == DATA_VERSION:
+            if not named <= t.keys():
+                raise DataError("tags.json is missing or incomplete, so your tags can't be shown. Nothing was changed.")
+            return
+        try:
+            _migrate(s, o, t, resumed=bool(tag_file))
+        except OSError as e:
+            raise DataError(f"Your data could not be updated ({e.strerror or 'disk error'}). "
+                            "Your original files were kept.") from e
+
+
+def _migrate(s, o, t, resumed):
+    # tags.json is written after the backup, so if it exists the backup is already complete
+    if not resumed:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        for path in (ORDERS, SETTINGS):
+            if os.path.exists(path):
+                with open(path, "rb") as f:
+                    raw = f.read()
+                _write_bytes(f"{path[:-5]}.backup-{stamp}.json", raw)
+    colors, flt = s.get("tag_colors") or {}, dict(s.get("filter") or {})
+    # keep names that are only in the colours or the filter too, so nothing is lost
+    names = [x for order in o.values() for x in order.get("tags", [])] + list(colors) + [flt.get("tag") or ""]
+    for name in names:
+        if name and name not in t:  # `in t`: already an ID, from a run that was cut short
+            i = _tag_id(t, name)
+            if _good_color(colors.get(name)):
+                t[i]["color"] = colors[name]
+    _write_tags(t)
+    ident = lambda name: name if name in t else _tag_id(t, name)
+    if o:
+        for order in o.values():
+            order["tags"] = [ident(x) for x in order.get("tags", [])]
+        _write(ORDERS, o)
+    if flt.get("tag"):
+        flt["tag"] = ident(flt["tag"])
+    if flt:
+        s["filter"] = flt
+    s.pop("tag_colors", None)
+    s["data_version"] = DATA_VERSION
+    _write(SETTINGS, s)
+
+
 # ---------- orders ----------
 def orders():
-    return _read(ORDERS, {})
+    return _load(ORDERS)
 
 
-def upsert_order(no, name=None, tags=None):
+def upsert_order(no, name=None, tag_names=None):
+    """tag_names: as typed. A known name reuses its tag, a new one makes a tag."""
     no = no.strip().upper().replace("NO:", "").strip()
     if not no:
         raise ValueError("tracking number is empty")
@@ -105,8 +311,12 @@ def upsert_order(no, name=None, tags=None):
         cur = o.get(no, {"name": "", "tags": [], "added": datetime.now().isoformat(timespec="seconds")})
         if name is not None:
             cur["name"] = name.strip()
-        if tags is not None:
-            cur["tags"] = sorted({t.strip() for t in tags if t.strip()}, key=str.lower)
+        if tag_names is not None:
+            t = tags()
+            known = len(t)
+            cur["tags"] = [_tag_id(t, x) for x in sorted({x.strip() for x in tag_names if x.strip()}, key=str.lower)]
+            if len(t) > known:
+                _write_tags(t)  # before the order that uses it
         o[no] = cur
         _write(ORDERS, o)
         return no
@@ -252,10 +462,13 @@ def describe(p):
 def view():
     latest = _read(LATEST, {})
     found = {p["no"]: p for p in latest.get("packages", [])}
+    all_tags = tags()
+    by_name = lambda i: all_tags[i]["name"].lower()
     items = []
     for no, o in orders().items():
         p = found.get(no)
-        item = {"no": no, "name": o.get("name", ""), "tags": o.get("tags", []), "added": o.get("added")}
+        item = {"no": no, "name": o.get("name", ""), "added": o.get("added"),
+                "tags": sorted((t for t in o.get("tags", []) if t in all_tags), key=by_name)}
         if p:
             item.update(describe(p))
             item.update({"state": p.get("state"), "timeline": p.get("timeline", []),
@@ -268,11 +481,12 @@ def view():
     for i in items:
         counts[i["stage"]] += 1
     r = runs()
+    used = {t for i in items for t in i["tags"]}
     return {
         "items": items,
         "counts": counts,
         "stages": STAGES,
         "checked_at": latest.get("checked_at"),
         "last_run": r[-1] if r else None,
-        "tags": sorted({t for i in items for t in i["tags"]}, key=str.lower),
+        "tags": [dict(all_tags[i], id=i, used=i in used) for i in sorted(all_tags, key=by_name)],
     }

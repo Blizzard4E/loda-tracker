@@ -739,6 +739,10 @@ def main(window=False, test_unexpected=False):
     J = Journal()
     ok = False
     try:
+        try:
+            store.prepare()  # this process can be the first to run after an update
+        except store.DataError as e:
+            raise Stop(str(e))
         if android.phone_running():
             log("phone already running - stopping it first")
             android.stop_phone()
