@@ -967,23 +967,26 @@ function openNeon() {
     e.preventDefault();
     const r = await d.run(document.getElementById("go"), "Connecting", () => api.neon_connect(input.value));
     if (!r || r.error) return;
-    if (r.exists) openExisting(r.exists); else connectorsDone();
+    if (r.exists) openExisting(r); else connectorsDone();
   };
   input.focus();
 }
 
-function openExisting(savedAt) {
-  const day = esc(fmt(savedAt));
+function openExisting(found) {
+  const day = esc(fmt(found.exists)), { online, here } = found;
+  const row = (label, k) => `<tr><td>${label}</td><td>${online[k]}</td><td>${here[k]}</td></tr>`;
+  const more = online.named + online.tagged + online.tags > here.named + here.tagged + here.tags;
   const d = openDialog("This database already has a backup", h`
-    <p>It was saved on ${day}. Which one do you want to keep?</p>
-    <button type="button" class="choice" data-choice="combine"><b>Keep both, and stay in sync</b><span>Combines the orders and tags here with the online ones. Pick this to use Loda Tracker on two devices.</span></button>
-    <button type="button" class="choice" data-choice="restore"><b>Restore the backup to this ${HERE}</b><span>Replaces the orders and tags here. A copy of what's here now is saved first.</span></button>
-    <button type="button" class="choice" data-choice="replace"><b>Replace the backup with this ${HERE}</b><span>The online copy from ${day} is overwritten and its shared links stop working. This can't be undone.</span></button>`);
+    <p>It was saved on ${day}. What do you want to keep?</p>
+    <table class="compare"><tr><th></th><th>Online</th><th>This ${HERE}</th></tr>${row("Orders", "orders")}${row("With a name", "named")}${row("With tags", "tagged")}${row("Tags", "tags")}</table>
+    <button type="button" class="choice" data-choice="combine"><b>Merge both<em class="best">Recommended</em></b><span>Keeps every order, name and tag, and stays in sync. If two names differ, ${more ? "the online one wins, as there is more online" : `the one on this ${HERE} wins`}.</span></button>
+    <button type="button" class="choice" data-choice="restore"><b>Use only the online one</b><span>Replaces the orders and tags on this ${HERE}, then stays in sync. A copy of what's here now is saved first.</span></button>
+    <button type="button" class="choice" data-choice="replace"><b style="color:var(--danger)">Use only this ${HERE}</b><span>The online copy is overwritten, on your other devices too, and its shared links stop working. This can't be undone.</span></button>`);
   const cancel = () => { if (!d.form.dataset.busy) { api.neon_cancel(); closeOverlay(); } };
   document.getElementById("cancel").onclick = cancel;
   document.getElementById("scrim").onclick = cancel;
   d.form.querySelectorAll("[data-choice]").forEach((b) => (b.onclick = async () => {
-    const r = await d.run(b, { combine: "Combining", restore: "Restoring", replace: "Replacing" }[b.dataset.choice], () => api.neon_connect(null, b.dataset.choice));
+    const r = await d.run(b, { combine: "Merging", restore: "Restoring", replace: "Replacing" }[b.dataset.choice], () => api.neon_connect(null, b.dataset.choice));
     if (r && !r.error) connectorsDone();
   }));
 }

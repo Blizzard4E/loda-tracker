@@ -621,7 +621,8 @@ def _synced():
 
 def _merge(base, mine, theirs):
     """What both sides want, compared with what they last agreed on. A change on one side counts; if both
-    changed the same thing, mine does. Something changed here and deleted there, or the reverse, stays."""
+    changed the same thing, mine does, unless mine was never filled in. Something changed here and deleted
+    there, or the reverse, stays."""
     out = {}
     for k in {**theirs, **mine}:
         b, m, t = base.get(k), mine.get(k), theirs.get(k)
@@ -632,7 +633,7 @@ def _merge(base, mine, theirs):
         elif isinstance(m, dict) and isinstance(t, dict):
             v = _merge(b if isinstance(b, dict) else {}, m, t)
         else:
-            v = t if m is None else m
+            v = t if m is None or b is None and not m else m  # empty here from the start is not a change
         if v is not None:
             out[k] = v
     return out
@@ -659,6 +660,18 @@ def _one_tag_per_name(t, theirs):
     return moved
 
 
+def amount(o, t):
+    """How much someone filled in, to compare two devices. Loda's own part doesn't count: a check brings it back."""
+    return {"orders": len(o), "named": sum(bool(x.get("name")) for x in o.values()),
+            "tagged": sum(bool(x.get("tags")) for x in o.values()), "tags": len(t)}
+
+
+def fuller(a, b):
+    """Whether amount a is more than amount b."""
+    work = lambda x: (x["named"] + x["tagged"] + x["tags"], x["orders"])
+    return work(a) > work(b)
+
+
 def merge_online(data):
     """Bring what the other device saved into the data here. Returns whether anything here changed."""
     theirs_o, theirs_t, theirs_latest, theirs_s = _checked(data)
@@ -667,8 +680,12 @@ def merge_online(data):
         if base.get("sync_id") != data.get("sync_id"):
             base = {}  # another or a replaced backup: nothing was agreed on yet, so nothing gets deleted
         mine_o, mine_t, latest, s = orders(), tags(), _load(LATEST), settings()
-        t = _merge(base.get("tags", {}), mine_t, theirs_t)
-        o = _merge(base.get("orders", {}), mine_o, theirs_o)
+        if not base and fuller(amount(theirs_o, theirs_t), amount(mine_o, mine_t)):  # joining: the fuller side wins
+            t, o = _merge({}, theirs_t, mine_t), _merge({}, theirs_o, mine_o)
+        else:
+            t, o = _merge(base.get("tags", {}), mine_t, theirs_t), _merge(base.get("orders", {}), mine_o, theirs_o)
+        for no in mine_o.keys() & theirs_o.keys() - base.get("orders", {}).keys():  # new to each other: keep both's tags
+            o[no] = dict(o[no], tags=list(dict.fromkeys(theirs_o[no]["tags"] + mine_o[no]["tags"])))
         t = {**{i: x for i, x in {**mine_t, **theirs_t}.items() if any(i in y["tags"] for y in o.values())}, **t}
         moved = _one_tag_per_name(t, theirs_t)
         for order in o.values():

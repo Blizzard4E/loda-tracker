@@ -48,6 +48,8 @@ class Native(private val app: Context) {
     }
 
     fun plan(at: Long) = Background.plan(app, at)
+    fun checkEnded() = Widgets.ended(app)
+
     fun drawWidgets(json: String) = Widgets.show(app, json)
 
     fun openLink(url: String) = app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

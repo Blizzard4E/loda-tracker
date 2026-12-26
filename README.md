@@ -1,28 +1,39 @@
 # Loda Tracker
 
-A Windows app that checks your Loda packages for you. It signs in to Loda's website in a hidden browser, reads every package, and shows where each one is in one list.
+Checks your Loda packages for you, on Windows, Android, iPhone and iPad. It signs in to Loda's website in a hidden browser, reads every package, and shows where each one is in one list.
+
+| Device | Download from the [latest release](https://github.com/Blizzard4E/loda-tracker/releases/latest) | Steps |
+|---|---|---|
+| Windows 10 or 11 | `Loda-Tracker-Setup-….exe` | [Windows](#windows) |
+| Android 8 or newer | `Loda-Tracker-….apk` | [Android](#android) |
+| iPhone or iPad | `Loda-Tracker.js` | [iPhone and iPad](#iphone-and-ipad) |
+
+Each one works by itself. If you use more than one, [Neon](#1-neon-online-backup-and-sync) keeps them in sync.
 
 > **Only for packages from China sent through Loda.** It follows Loda's own route, from the China warehouse to pickup in Cambodia, using your Loda account. It can't track anything else: other couriers, other countries, or numbers that aren't in your Loda packages.
 
-Your data stays on your PC. Online backup and sharing are optional. This is a personal project and isn't made by or connected to Loda.
+Your data stays on your device. Online backup and sharing are optional. This is a personal project and isn't made by or connected to Loda.
 
 ## What it does
 
-- **Automatic checks** at the times you choose, with a retry if one fails.
+- **Automatic checks** at the times you choose.
 - **One list** of all orders, with stage, progress, arrival estimate, pickup messages and tracking history.
 - **Names and tags** for your orders. Tags can be renamed and recoloured at any time.
 - **Automatic Loda sign-in** if Loda logs itself out (Settings > Loda login).
-- **Runs by the clock:** closing the window keeps it running, and it can open at login.
-- **Error reports** with screenshots for checks that fail, which you can export as a zip. Only the last 20 are kept; you can change that number.
+- **Home screen widgets** on Android, iPhone and iPad.
+- **Sync and sharing**, if you want them, through your own free accounts.
+- **Error reports** for checks that fail. On Windows and Android they include screenshots.
 - **Light:** the hidden browser runs only during a check, usually well under a minute, and then ends completely.
 
-## Install
+## Windows
 
-1. Download `Loda Tracker Setup` from [Releases](https://github.com/Blizzard4E/loda-tracker/releases/latest) and run it. No admin rights needed.
+1. Download `Loda-Tracker-Setup-….exe` from the [latest release](https://github.com/Blizzard4E/loda-tracker/releases/latest) and run it. No admin rights needed.
 2. Windows may say "Windows protected your PC", because the installer isn't signed. Click **More info > Run anyway**.
 3. Enter your Loda phone number and password in the app. It signs in for you and runs the first check.
 
 You need 64-bit Windows 10 or 11 with the Microsoft Edge WebView2 Runtime, which is normally already there. Windows on ARM isn't supported.
+
+Closing the window keeps it running, so checks still happen. It can also open when you log in to Windows.
 
 **Updating:** run the new installer. It closes the app for you, but won't interrupt a running check. Orders and settings are kept. Data from 1.0.x is converted the first time the new version opens, after a backup is made. Don't go back to 1.0.x on converted data.
 
@@ -38,28 +49,98 @@ If Loda's website ever stops working with Loda Tracker, turn on **Settings > Use
 
 **Uninstalling:** Windows Settings > Apps. Your orders, and the emulator if you used it, stay in `%LOCALAPPDATA%\LodaTracker`; delete that folder to remove them too.
 
-## On an Android phone
+## Android
 
-The Android app is the same tracker: it signs in to Loda itself, checks at your times with the app closed, and has names, tags, sharing and four home screen widgets. It doesn't need a PC. It needs Android 8 or newer, 64-bit.
+1. Download `Loda-Tracker-….apk` from the [latest release](https://github.com/Blizzard4E/loda-tracker/releases/latest) on the phone and open it.
+2. Allow installing from that app when Android asks.
+3. Enter your Loda login. The first check starts by itself.
 
-Copy the APK to the phone, open it, and allow installing from that app when Android asks. Then enter your Loda login.
+Checks run at your times with the app closed. There are four home screen widgets: the numbers, and the Ready, Coming and Waiting lists. The arrow on a widget checks Loda without opening the app. It needs Android 8 or newer, 64-bit.
 
-To use it together with a PC, connect both to the same Neon database and choose **Keep both, and stay in sync** on the second one. Both need version 1.4.0 or newer: an older one overwrites the other's changes. Loda allows one web login at a time, so the two sign each other out; each signs in again at its next check.
+**Updating:** install the new APK over the old one. Your login and orders stay.
+
+## iPhone and iPad
+
+There is no app to install from us. Loda Tracker runs inside **Scriptable**, a free app from the App Store. Setting it up takes about five minutes, once per device.
+
+### 1. Add the script
+
+1. Install [Scriptable](https://apps.apple.com/app/scriptable/id1405459188) from the App Store and open it once.
+2. In Safari, open the [latest release](https://github.com/Blizzard4E/loda-tracker/releases/latest), tap `Loda-Tracker.js` and tap **Download**.
+3. Open the **Files** app, go to **Downloads**, hold `Loda-Tracker.js`, tap **Move**, and choose **iCloud Drive > Scriptable**.
+4. Open Scriptable and tap **Loda-Tracker**. Enter your Loda login when it asks. Your list opens and the first check starts by itself.
+
+No Scriptable folder in iCloud Drive? Open the downloaded file, copy all of its text, tap **+** in Scriptable, paste it, and name the script `Loda-Tracker`.
+
+### 2. Make the refresh shortcut
+
+Scriptable can't start itself, so Apple's Shortcuts app starts the checks.
+
+1. In **Shortcuts**, tap **+**. Search for **Scriptable** and add **Run Script**.
+2. Tap **Script** in the block and choose **Loda-Tracker**.
+3. Tap the blue arrow in the block and set:
+
+   | Switch | Set to |
+   |---|---|
+   | Open When Run | **Off** |
+   | Allow Long Running | **On** |
+   | Show When Run | **On** to see the result each time, otherwise off |
+
+4. Name the shortcut exactly **Refresh Loda**. The arrow on the widgets looks for that name.
+5. Tap **▶** to try it. After up to a minute it answers with something like "2 ready, 5 coming, 2 waiting".
+
+### 3. Check by the clock
+
+1. In Shortcuts, open **Automation**, tap **+** and choose **Time of Day**.
+2. Pick a time and **Run Immediately**, then choose **Refresh Loda**.
+3. Repeat for each time you want a check.
+
+iOS decides whether a shortcut may run while the device is locked. If a check doesn't happen while it's locked, choose times when you normally use it.
+
+### 4. Add widgets
+
+1. Hold an empty place on the home screen, tap **Edit > Add Widget**, and choose **Scriptable**.
+2. Hold the new widget, tap **Edit Widget**, and choose **Loda-Tracker** as the script.
+3. Under **Parameter**, type what it should show:
+
+   | Parameter | Shows |
+   |---|---|
+   | (empty) | The three numbers. A large widget adds the ready and coming lists |
+   | `ready` | Packages you can pick up |
+   | `coming` | Packages on the way |
+   | `waiting` | Packages that aren't at Loda yet |
+
+Tap a widget to open your list. The arrow on medium and large widgets runs **Refresh Loda**.
+
+### 5. An icon for your list (optional)
+
+1. Make another shortcut with Scriptable's **Run Script** and choose **Loda-Tracker**. This time leave **Open When Run** on.
+2. Name it **Loda Tracker**, tap the arrow beside the name, and choose **Add to Home Screen**. You can use [this picture](ios/Loda%20Tracker%20icon.png) as its icon.
+
+**Updating:** replace the script in the Scriptable folder with the new one, or paste the new text over the old. Your login, orders and connections stay: they aren't kept in the script.
+
+**If something goes wrong:** look under **More > Errors**. Scriptable keeps working on your data only while a check or the list is open, so leave the list open until a change is saved: the cloud next to the title then has a check mark.
 
 ## Online backup and sharing (optional)
 
-The app works fully without these. Both use your own free accounts, and you connect them on the **Connectors** page. Vercel needs Neon connected first.
+The app works fully without these. Both use your own free accounts, and you connect them on the **Connectors** page of any of your devices. Vercel needs Neon connected first.
 
-### 1. Neon: online backup
+### 1. Neon: online backup and sync
 
 1. In Loda Tracker, open **Connectors** and click **Connect Neon**, then **Open Neon**. Sign up or log in.
 2. Create a new project just for this app. Pick the region closest to you, such as Singapore.
 3. In the project, click **Connect** and copy the connection string. It starts with `postgresql://`. If the password is hidden, click **Show password** first.
 4. Paste it into Loda Tracker and click **Connect**.
 
-The app creates its own tables and makes the first backup. After that it backs up after each check and each edit. If the database already has a backup, for example from your old PC, it asks whether to restore or replace it.
+The app creates its own tables and makes the first backup. After that it saves after each check and each change.
+
+**On your other devices,** connect to the same database with the same connection string and choose **Merge both**. Every order, name and tag is kept, and they stay in sync. Before a device joins, update Loda Tracker on all of them to 1.4.2 or newer: older versions can overwrite names and tags.
+
+Loda allows one web login at a time, so your devices sign each other out. Each signs in again at its next check.
 
 ### 2. Vercel: sharing page
+
+Do this on one device only. The others get the page through Neon.
 
 1. Click **Connect Vercel**, then **Open Vercel**. Sign up or log in.
 2. Create a token with access to your account. A short expiry is fine, because it's used only once.
@@ -71,23 +152,23 @@ You don't need to set up a project, variables or a database yourself. You can de
 
 ### 3. Share a link
 
-1. On **Orders**, click the share button above the table, then **New link**.
+1. On Windows, click the share button above the table. On a phone or iPad, tap **More > Share orders**. Then choose **New link**.
 2. Pick one or more tags and click **Create link**, then **Copy**.
 
-The page shows the last update your PC sent, so it works while the PC is off. To stop sharing, use **Turn off** next to a link, or **Disconnect** on the Connectors page to stop them all.
+The page shows the last update your devices sent, so it works while they are off. To stop sharing, use **Turn off** next to a link, or **Disconnect** on the Connectors page to stop them all.
 
 ## Privacy
 
-There is no Loda Tracker server and no analytics. Your data goes nowhere else unless you connect the accounts above or share a link. The hidden browser can only reach Loda's own servers: ads, maps, chat and trackers of other companies are blocked. If you use the Android phone, the app also opens Loda's public Play Store page once a day to see the newest version number; nothing about you is sent.
+There is no Loda Tracker server and no analytics. Your data goes nowhere else unless you connect the accounts above or share a link. On Windows and Android, the hidden browser can only reach Loda's own servers: ads, maps, chat and trackers of other companies are blocked. If you use the virtual Android phone on Windows, the app also opens Loda's public Play Store page once a day to see the newest version number; nothing about you is sent.
 
 | Data | Where it is |
 |---|---|
-| Orders, names, tags, results | On your PC. Also in your own Neon database if you connect it |
-| Loda phone number and password | Only on your PC, encrypted by Windows for your user account. Used to sign in to Loda |
-| Loda's signed-in session | Only on your PC, in the hidden browser's own folder. Never in backups, logs or error reports, and deleted when you change or forget the login |
-| Neon connection string | Only on your PC, encrypted the same way |
+| Orders, names, tags, results | On your device. Also in your own Neon database if you connect it |
+| Loda phone number and password | Only on your device: encrypted by Windows or Android, or in the Keychain on iPhone and iPad. Used to sign in to Loda |
+| Loda's signed-in session | Only on your device, in the hidden browser. Never in backups, logs or error reports |
+| Neon connection string | Only on your device, protected the same way |
 | Vercel token | Not saved. Used once during setup |
-| Pickup messages, logs, screenshots | Only on your PC |
+| Pickup messages, logs, screenshots | Only on your device |
 
 **What someone with a link can see:** the name, tracking number, stage and history of orders with that link's tags.
 
@@ -103,16 +184,20 @@ There is no Loda Tracker server and no analytics. Your data goes nowhere else un
 
 ## For developers
 
-The Android app is in `android/`: this app's Python code and screens (run with Chaquopy), with `mobile.py` for what Android does differently and `src/main/phone` for the layout. `gradlew assembleDebug` builds it; it needs JDK 17, the Android SDK and Python 3.12.
-
 | Folder | Contents |
 |---|---|
 | `app/` | The app: Python with a plain JavaScript interface in `app/ui` |
+| `android/` | The Android app: the same Python code and screens (run with Chaquopy), with `mobile.py` for what Android does differently and `src/main/phone` for the layout |
+| `ios/` | The Scriptable script for iPhone and iPad. `Loda Tracker.js` is made by `build.js` from the other files, so don't edit it by hand |
 | `web/` | The sharing page: React, Tailwind and shadcn/ui, plus one Vercel function. The built page in `web/dist` is committed and ships with the app |
 | `tests/` | Automatic tests |
 | `packaging/` | The Inno Setup installer script |
 
 **Build the installer:** run `build_windows.bat`. It installs Python 3.12 and Inno Setup if they're missing, and writes to `dist-windows`. For a new version, change `app/version.txt`.
+
+**Build the Android app:** `gradlew assembleDebug` in `android/`. It needs JDK 17, the Android SDK and Python 3.12.
+
+**Build the iPhone and iPad script:** `node ios/build.js`. Run it after changing `ios/`, `app/ui`, `app/loda_page.js`, `app/neon.py`, `web/dist` or the version. `python ios/stand_in.py <folder>` tries it on a PC with a made-up Loda site, database and Vercel. Scriptable has only JavaScript, so `ios/core.js` and `ios/online.js` repeat the rules of `app/store.py`, `app/neon.py` and `app/vercel.py`: change them together. `tests/test_ios.py` checks that they agree.
 
 **Rebuild the sharing page** after changing `web/`:
 

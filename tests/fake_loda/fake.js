@@ -10,7 +10,7 @@ const mode = window.FAKE || {};
 const signedIn = () => localStorage.getItem("accessToken");
 const press = (what) => fetch("/pressed?" + encodeURIComponent(what)); // the test reads which buttons were used
 
-const slideAway = async (m) => { await m.animate([{ opacity: 1 }, { opacity: 0 }], 200).finished; m.remove(); }; // as Loda: needs a page that is drawn
+const slideAway = (m) => new Promise((done) => { const a = m.animate([{ opacity: 1 }, { opacity: 0 }], 200); a.pause(); a.onfinish = () => { m.remove(); done(); }; a.play(); }); // as Loda: needs a page that is drawn
 function modal(html, cls) {
   const m = $(`<ion-modal class="show-modal ${cls || ""}">${html}</ion-modal>`);
   m.dismiss = async () => { press("dismiss"); slideAway(m); return true; };
@@ -30,6 +30,15 @@ function login() {
 }
 function popup(html) { document.body.append($(`<ion-alert>${html}</ion-alert>`)); }
 
+/* As Ionic's ion-infinite-scroll: only a scroll event near the end asks for more, or its own ionInfinite. */
+function endless(content, load) {
+  content.style.cssText = "display:block;height:300px;overflow-y:auto";
+  const end = $(`<ion-infinite-scroll style="display:block;height:20px"></ion-infinite-scroll>`); content.append(end);
+  content.getScrollElement = async () => content;
+  content.scrollToBottom = async () => { content.scrollTop = content.scrollHeight; };
+  content.addEventListener("scroll", () => { if (end.offsetHeight && content.scrollHeight - content.scrollTop - content.offsetHeight * 1.15 - end.offsetHeight < 0) load(); });
+  end.addEventListener("ionInfinite", load);
+}
 const pages = {
   "/tabs/me"() {
     root.innerHTML = signedIn() ? `<app-me-header><span class="profile__name">Test Person</span><span class="profile__code">KH1</span></app-me-header>`
@@ -49,7 +58,7 @@ const pages = {
     get("orders/api/TransportPackage", {}); // the list of states: not the packages
     const content = root.querySelector("ion-content"), cards = document.getElementById("cards");
     let page = 0, busy = false, more = true;
-    content.scrollToBottom = async () => { content.scrollTop = content.scrollHeight; load(); };
+    endless(content, () => load());
     const day = (n) => { const d = new Date(); d.setMonth(d.getMonth() + n); return d.toISOString().slice(0, 10); };
     async function load() {
       if (busy || !more) return;
@@ -84,7 +93,7 @@ const pages = {
       for (const n of r.Notices || []) { const d = $(`<div class="message_detail_info"><span></span><ion-icon>trash</ion-icon></div>`); d.firstChild.innerHTML = n.Message; d.querySelector("ion-icon").onclick = () => press("DELETE message"); box.append(d); }
       busy = (r.Notices || []).length < 20;
     }
-    content.scrollToBottom = async () => load();
+    endless(content, () => load());
     root.querySelectorAll(".message").forEach((m, i) => (m.onclick = () => { press("tab " + i); type = i + 1; page = 0; busy = false; load(); }));
     get("user/api/CustomerNotification/", {});
   },

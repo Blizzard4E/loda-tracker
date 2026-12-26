@@ -1,4 +1,5 @@
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:background="@drawable/widget_dark">
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/widget_dark">
+<LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
     <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:gravity="center_vertical" android:paddingStart="12dp" android:paddingEnd="12dp">
         <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center_horizontal">
             <TextView android:id="@+id/ready" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:textSize="36sp" android:textStyle="bold" />
@@ -17,3 +18,5 @@
     </LinearLayout>
     <TextView android:id="@+id/note" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textSize="11sp" android:maxLines="1" android:ellipsize="end" android:paddingStart="16dp" android:paddingEnd="16dp" android:paddingBottom="8dp" android:visibility="gone" />
 </LinearLayout>
+    <ImageView android:id="@+id/refresh" android:layout_width="44dp" android:layout_height="44dp" android:layout_gravity="top|end" android:padding="13dp" android:src="@drawable/refresh" android:contentDescription="Check Loda now" />
+</FrameLayout>

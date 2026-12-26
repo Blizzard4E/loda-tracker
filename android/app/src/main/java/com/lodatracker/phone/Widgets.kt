@@ -41,6 +41,13 @@ object Widgets {
 
     private fun file(context: Context) = File(context.noBackupFilesDir, "widgets.json")
     fun data(context: Context): JSONObject? = try { JSONObject(file(context).readText()) } catch (e: Exception) { null }
+    /** A check that was asked for on a widget is running. */
+    @Volatile var checking = false
+
+    fun ended(context: Context) {
+        if (checking) { checking = false; drawAll(context) }
+    }
+
     fun dark(context: Context) = data(context)?.optBoolean("dark", true) ?: true
 
     @Synchronized
@@ -70,7 +77,12 @@ object Widgets {
         w.setInt(android.R.id.background, "setBackgroundResource", look.background)
         w.setOnClickPendingIntent(android.R.id.background, open(context, PendingIntent.FLAG_IMMUTABLE))
         if (ready) {
-            val note = data!!.optString("note") // only after a failed check: then it matters how old this is
+            // only after a failed check: then it matters how old this is
+            val note = if (checking) "Checking Loda" else data!!.optString("note")
+            w.setInt(R.id.refresh, "setColorFilter", look.soft)
+            w.setInt(R.id.refresh, "setImageAlpha", if (checking) 90 else 255)
+            w.setOnClickPendingIntent(R.id.refresh, PendingIntent.getBroadcast(context, 1,
+                Intent(context, Wake::class.java).setAction(Wake.CHECK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             w.setViewVisibility(R.id.note, if (note.isEmpty()) View.GONE else View.VISIBLE)
             w.setTextViewText(R.id.note, note)
             w.setTextColor(R.id.note, look.soft)

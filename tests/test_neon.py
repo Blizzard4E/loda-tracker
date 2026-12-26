@@ -180,8 +180,13 @@ class DatabaseTests(DataCase):
 
     def open(self, dsn):
         u = neon.urllib.parse.urlsplit(dsn)
-        return neon.pg.Connection(u.username, password=u.password, host="127.0.0.1", port=self.pg.port,
-                                  database="postgres", timeout=10)
+        for n in (1, 2, 3):  # now and then Postgres on Windows never answers a login: nothing was asked yet, so try again
+            try:
+                return neon.pg.Connection(u.username, password=u.password, host="127.0.0.1", port=self.pg.port,
+                                          database="postgres", timeout=10)
+            except TimeoutError:
+                if n == 3:
+                    raise
 
     def wipe(self):
         with contextlib.suppress(neon.NeonError):
@@ -278,6 +283,75 @@ class DatabaseTests(DataCase):
             self.assertEqual(stage()["BOTH"], "ready")
         self.device("pc")
         self.assertIn("pickup_notice", next(p for p in store._read(store.LATEST, {})["packages"] if p["no"] == "BOTH"))
+
+    def test_a_device_without_names_takes_the_ones_online(self):
+        """The phone signed in to Loda and checked first, so it has the same orders, but no names or tags."""
+        self.syncs = {}
+        self.device("pc")
+        self.fill()
+        before = {no: (o["name"], sorted(o["tags"])) for no, o in store.orders().items()}
+        tags, packages = store.tags(), [dict(p) for p in store._load(store.LATEST)["packages"]]
+        self.assertTrue(any(n for n, _ in before.values()) and any(t for _, t in before.values()))
+        self.device("pc").connect(DSN)
+        phone = self.device("phone")
+        store.save_check(packages)
+        self.assertFalse(any(o["name"] or o["tags"] for o in store.orders().values()))
+        found = phone.connect(DSN)
+        self.assertEqual((found["here"]["named"], found["online"]["named"] > 0), (0, True))
+        phone.connect(choice="combine")
+        for d in ("phone", "pc", "phone"):
+            self.on(d)
+            now = {no: (o["name"], sorted(o["tags"])) for no, o in store.orders().items()}
+            self.assertEqual({no: now.get(no) for no in before}, before, d)
+            self.assertEqual(store.tags(), tags, d)
+
+    def test_the_fuller_side_wins_when_two_names_disagree(self):
+        self.syncs = {}
+        self.device("pc")
+        self.fill()
+        self.device("pc").connect(DSN)
+        phone = self.device("phone")
+        store.upsert_order("BOTH", "Other name", ["TagA", "Phone tag"])
+        store.upsert_order("PHONEONLY", "Mine", ["Phone tag"])
+        self.assertIn("exists", phone.connect(DSN))
+        phone.connect(choice="combine")
+        for d in ("phone", "pc"):
+            o, names = self.on(d)
+            self.assertEqual((o["BOTH"]["name"], o["PHONEONLY"]["name"], "Phone tag" in names), ("Lamp", "Mine", True), d)
+            by_id = {i: t["name"] for i, t in store.tags().items()}
+            self.assertEqual(sorted(by_id[i] for i in o["BOTH"]["tags"]), ["Phone tag", "TagA", "TagB"], d)
+
+    def test_restoring_on_a_phone_keeps_everything_and_stays_in_step(self):
+        self.syncs = {}
+        self.device("pc")
+        self.fill()
+        self.device("pc").connect(DSN)
+        before, tags, packages = store.orders(), store.tags(), [dict(p) for p in store._load(store.LATEST)["packages"]]
+        phone = self.device("phone")
+        store.save_check(packages)
+        phone.connect(DSN)
+        phone.connect(choice="restore")
+        store.save_check(packages)  # the phone's next check
+        for d in ("phone", "pc", "phone"):
+            self.on(d)
+            self.assertEqual((store.orders(), store.tags()), (before, tags), d)
+        self.device("phone")
+        store.upsert_order("BOTH", "Named on the phone", None)
+        for d in ("phone", "pc"):
+            self.assertEqual(self.on(d)[0]["BOTH"]["name"], "Named on the phone")
+
+    def test_a_new_order_found_by_both_keeps_the_name_it_got_on_one(self):
+        self.two()
+        fresh = [dict(p) for p in store._load(store.LATEST)["packages"]] + [{"no": "FRESH", "state": "Has been sent overseas", "record_time": "2026-12-20 10:00", "timeline": []}]
+        self.device("pc")
+        store.save_check([dict(p) for p in fresh])
+        store.upsert_order("FRESH", "Named on the PC", ["TagA"])
+        self.on("pc")
+        self.device("phone")
+        store.save_check([dict(p) for p in fresh])
+        for d in ("phone", "pc", "phone"):
+            o = self.on(d)[0]
+            self.assertEqual((o["FRESH"]["name"], len(o["FRESH"]["tags"])), ("Named on the PC", 1), d)
 
     def test_same_order_changed_on_both_or_deleted_on_one(self):
         self.two()

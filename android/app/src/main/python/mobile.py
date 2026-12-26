@@ -179,14 +179,17 @@ def use_site(url):
     lodaweb.SITE = url
 
 
-def scheduled():
-    """Now and then, in the background: run a check that is due, or see what the other device did."""
+def scheduled(asked=False):
+    """Now and then, in the background: run a check that is due, or see what the other device did.
+    asked: someone tapped the arrow on a widget, so check now."""
     import schedule, store
     s = store.settings()
     taken = app._sync.taken
     if s["setup_done"] and not app.check["running"]:
-        due = schedule.missed(s.get("check_times"), datetime.now(), app._last_start(), app._since(s))
-        if due:
+        due = None if asked else schedule.missed(s.get("check_times"), datetime.now(), app._last_start(), app._since(s))
+        if asked:
+            app.run_check()
+        elif due:
             store.save_settings(last_auto_attempt=datetime.now().isoformat(timespec="seconds"))
             app.run_check(retries=s.get("retries", 1), done_since=due.isoformat(timespec="seconds"))
         elif s.get("neon"):
@@ -194,6 +197,7 @@ def scheduled():
     end = time.time() + 540  # Android ends background work after ten minutes
     while app.check["running"] and time.time() < end:
         time.sleep(1)
+    native.checkEnded()  # the widgets don't have to wait for what follows
     for _ in range(40):  # let the result reach the online copy
         if not (app._sync.busy or app._sync._wake.is_set()):
             break

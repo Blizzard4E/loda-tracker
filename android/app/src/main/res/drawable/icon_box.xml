@@ -1,0 +1,10 @@
+<!-- the box of build/make_icon.py, the PC app's logo; its tile fills what a home screen shows of the icon -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="1236" android:viewportHeight="1236">
+    <group android:translateX="106" android:translateY="106">
+        <path android:fillColor="#ff9644" android:pathData="M512,260L782,395L512,530L242,395z" />
+        <path android:fillColor="#f0883e" android:pathData="M242,395L512,530L512,830L242,695z" />
+        <path android:fillColor="#c06d32" android:pathData="M512,530L782,395L782,695L512,830z" />
+        <path android:fillColor="#3e9ff0" android:pathData="M356.75,337.625L397.25,317.375L667.25,452.375L626.75,472.625z" />
+        <path android:fillColor="#307cbb" android:pathData="M626.75,472.625L667.25,452.375L667.25,547.375L626.75,567.625z" />
+    </group>
+</vector>

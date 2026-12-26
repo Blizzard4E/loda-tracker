@@ -345,7 +345,7 @@ class Sync:
 
     # --- connect and disconnect ---
     def connect(self, text=None, choice=None):
-        """Returns {"exists": time} when the database already has a backup: call again with
+        """Returns {"exists": time, "online" and "here": amounts} when the database already has a backup: call again with
         choice "combine", "restore" or "replace". Nothing is changed or kept before that."""
         with self.lock:
             if not credentials.SUPPORTED:
@@ -358,7 +358,9 @@ class Sync:
             saved_at = existing(dsn)
             if saved_at and not choice:
                 self._new = dsn
-                return {"exists": saved_at}
+                there = read_backup(dsn)
+                online, here = store.amount(there["orders"], there["tags"]), store.amount(store.orders(), store.tags())
+                return {"exists": saved_at, "online": online, "here": here}
             if choice == "restore":
                 data = read_backup(dsn)
                 set_up(dsn)

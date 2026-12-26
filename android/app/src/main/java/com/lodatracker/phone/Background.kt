@@ -11,6 +11,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.PersistableBundle
 import android.util.Log
 import kotlin.concurrent.thread
 
@@ -30,9 +31,11 @@ object Background {
         else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at + 1000, alarm)
     }
 
-    fun now(context: Context) {
-        val b = job(context, 2)
-        if (Build.VERSION.SDK_INT >= 31) b.setExpedited(true)
+    /** check: whatever the time is, because someone asked for it. */
+    fun now(context: Context, check: Boolean = false) {
+        val b = job(context, if (check) 3 else 2).setExtras(PersistableBundle().apply { putBoolean("check", check) })
+        if (check) b.setRequiredNetworkType(JobInfo.NETWORK_TYPE_NONE) // without internet it says so, instead of waiting
+        if (Build.VERSION.SDK_INT >= 31) b.setExpedited(true) else if (check) b.setOverrideDeadline(0)
         context.getSystemService(JobScheduler::class.java).schedule(b.build())
     }
 
@@ -42,17 +45,28 @@ object Background {
 
 /** The time of a check, a restarted phone, or a new version of the app. */
 class Wake : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) = Background.now(context)
+    override fun onReceive(context: Context, intent: Intent) {
+        val check = intent.action == CHECK
+        if (check) {
+            if (Widgets.checking) return
+            Widgets.checking = true
+            Widgets.drawAll(context)
+        }
+        Background.now(context, check)
+    }
+
+    companion object { const val CHECK = "com.lodatracker.phone.CHECK" }
 }
 
 class Work : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         thread {
             try {
-                Background.plan(this, Backend.get(this).callAttr("scheduled").toLong())
+                Background.plan(this, Backend.get(this).callAttr("scheduled", params.extras.getBoolean("check")).toLong())
             } catch (e: Throwable) {
                 Log.e("LodaTracker", "background work: ${e.javaClass.simpleName}")
             }
+            if (params.extras.getBoolean("check")) Widgets.ended(this)
             jobFinished(params, false)
         }
         return true

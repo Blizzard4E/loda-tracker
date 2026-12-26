@@ -1,0 +1,52 @@
+{
+ "version": 2,
+ "sync_id": "x",
+ "orders": {
+  "TEST0001": {
+   "name": "Jacket from the PC",
+   "tags": [
+    "t1"
+   ],
+   "added": "2026-12-01T10:00:00"
+  },
+  "TEST0003": {
+   "name": "Speaker",
+   "tags": [
+    "t1",
+    "t2"
+   ],
+   "added": "2026-12-01T10:00:00"
+  },
+  "TEST0006": {
+   "name": "Books",
+   "tags": [
+    "t3"
+   ],
+   "added": "2026-12-01T10:00:00"
+  },
+  "PCONLY": {
+   "name": "Only on the PC",
+   "tags": [],
+   "added": "2026-12-01T10:00:00"
+  }
+ },
+ "tags": {
+  "t1": {
+   "name": "Home",
+   "color": "#e5484d"
+  },
+  "t2": {
+   "name": "Work",
+   "color": "#3e63dd"
+  },
+  "t3": {
+   "name": "Books",
+   "color": "#4cc38a"
+  }
+ },
+ "latest": {
+  "checked_at": "2026-12-01T10:00:00",
+  "packages": []
+ },
+ "settings": {}
+}
