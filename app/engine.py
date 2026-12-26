@@ -13,6 +13,7 @@ import android
 import credentials
 import loda
 import store
+import version
 
 android.apply_env()
 import uiautomator2 as u2
@@ -71,6 +72,7 @@ class Journal:
         shot = self.shot("FAILED_unexpected_screen")
         report = [
             "LODA'S TRACKER - RUN FAILED",
+            f"version:     {version.text()}",
             f"time:        {datetime.now():%Y-%m-%d %H:%M:%S}",
             f"stopped at:  STEP {self.step_no}: {self.step_name}",
             f"expected:    {self.expect}",

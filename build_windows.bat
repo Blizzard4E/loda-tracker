@@ -33,14 +33,15 @@ set "VPY=%CD%\.venv-win\Scripts\python.exe"
 rem ---- 3. icon ----
 echo [3/5] Drawing the icon ...
 "%VPY%" build\make_icon.py || goto :fail
+"%VPY%" app\version.py || goto :fail
 
 rem ---- 4. the app ----
 echo [4/5] Packaging the app ...
 "%VPY%" -m PyInstaller --noconfirm --clean --windowed --name "Loda Tracker" ^
   --icon "%CD%\build\icon.ico" ^
-  --add-data "%CD%\app\ui;ui" --add-data "%CD%\web\dist;web" --add-data "%CD%\app\loda_page.js;." ^
+  --add-data "%CD%\app\ui;ui" --add-data "%CD%\web\dist;web" --add-data "%CD%\app\loda_page.js;." --add-data "%CD%\build\version.txt;." ^
   --hidden-import engine --hidden-import android --hidden-import store ^
-  --hidden-import schedule --hidden-import autostart --hidden-import credentials --hidden-import single --hidden-import neon --hidden-import vercel --hidden-import loda --hidden-import lodaweb --hidden-import webview2 --hidden-import tidy ^
+  --hidden-import schedule --hidden-import autostart --hidden-import credentials --hidden-import single --hidden-import neon --hidden-import vercel --hidden-import loda --hidden-import lodaweb --hidden-import webview2 --hidden-import tidy --hidden-import version ^
   --paths "%CD%\app" --collect-all uiautomator2 --collect-all adbutils --collect-all webview --collect-all pystray ^
   --distpath build\dist --workpath build\work --specpath build ^
   app\main.py || goto :fail

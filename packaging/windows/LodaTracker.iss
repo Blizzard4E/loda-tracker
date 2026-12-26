@@ -1,7 +1,9 @@
 ; Inno Setup script: turns the PyInstaller folder into "Loda Tracker Setup.exe".
 ; Installs for the current user only (no admin prompt).
 #define AppName "Loda Tracker"
-#define AppVersion "1.3.0"
+#define VersionFile FileOpen(SourcePath + "..\..\app\version.txt")
+#define AppVersion Trim(FileRead(VersionFile))
+#expr FileClose(VersionFile)
 
 [Setup]
 AppId={{7B1E4D52-3C1A-4F7E-9B7D-4C0A2D5E1A10}

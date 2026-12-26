@@ -1118,6 +1118,8 @@ function renderSettings() {
         <button class="btn" id="rerunSetup">Open setup</button></div>
       <div class="panel-row"><div class="txt"><b>Data folder</b><span>Orders, results, error reports and logs.</span></div>
         <button class="btn" id="reveal">Show in ${S.platform === "windows" ? "Explorer" : "Finder"}</button></div>
+      <div class="panel-row"><div class="txt"><b>Version ${esc(S.view.version.version)}</b>
+        <span style="user-select:text">${S.view.version.build ? `Build ${esc(S.view.version.build)}` : "Running from the source code"}</span></div></div>
     </div>`;
 }
 

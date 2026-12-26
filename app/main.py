@@ -20,6 +20,7 @@ import single  # noqa: E402
 import store  # noqa: E402
 import tidy  # noqa: E402
 import vercel  # noqa: E402
+import version  # noqa: E402
 
 UI_DIR = os.path.join(HERE, "ui")
 PREFERRED_PORT = 47813
@@ -537,6 +538,7 @@ class Api:
         v["loda"] = self.loda_state()
         v["connectors"] = self.connectors_state()
         v["way"] = lodaweb.way()
+        v["version"] = version.info()
         v["web_supported"] = lodaweb.SUPPORTED
         return v
 
@@ -902,7 +904,7 @@ def main():
     except (store.DataError, OSError) as e:
         only_copy, problem = False, e
     _start_logging(only_copy)
-    print("starting, platform", sys.platform, "frozen", getattr(sys, "frozen", False), flush=True)
+    print("starting", version.text(), "platform", sys.platform, "frozen", getattr(sys, "frozen", False), flush=True)
     try:
         if problem:
             raise problem

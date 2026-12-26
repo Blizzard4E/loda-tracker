@@ -100,7 +100,7 @@ There is no Loda Tracker server and no analytics. Your data goes nowhere else un
 | `tests/` | Automatic tests |
 | `packaging/` | The Inno Setup installer script |
 
-**Build the installer:** run `build_windows.bat`. It installs Python 3.12 and Inno Setup if they're missing, and writes to `dist-windows`. For a new version, change `AppVersion` in `packaging/windows/LodaTracker.iss`.
+**Build the installer:** run `build_windows.bat`. It installs Python 3.12 and Inno Setup if they're missing, and writes to `dist-windows`. For a new version, change `app/version.txt`.
 
 **Rebuild the sharing page** after changing `web/`:
 
