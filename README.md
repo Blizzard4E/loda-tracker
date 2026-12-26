@@ -195,7 +195,7 @@ There is no Loda Tracker server and no analytics. Your data goes nowhere else un
 
 **Build the installer:** run `build_windows.bat`. It installs Python 3.12 and Inno Setup if they're missing, and writes to `dist-windows`. For a new version, change `app/version.txt`.
 
-**Build the Android app:** `gradlew assembleDebug` in `android/`. It needs JDK 17, the Android SDK and Python 3.12.
+**Build the Android app:** `gradlew assembleDebug` in `android/`, or `gradlew assembleRelease -Prelease` for phones, which needs your own signing key in `keystore.properties`. It needs JDK 17, the Android SDK and Python 3.12.
 
 **Build the iPhone and iPad script:** `node ios/build.js`. Run it after changing `ios/`, `app/ui`, `app/loda_page.js`, `app/neon.py`, `web/dist` or the version. `python ios/stand_in.py <folder>` tries it on a PC with a made-up Loda site, database and Vercel. Scriptable has only JavaScript, so `ios/core.js` and `ios/online.js` repeat the rules of `app/store.py`, `app/neon.py` and `app/vercel.py`: change them together. `tests/test_ios.py` checks that they agree.
 
