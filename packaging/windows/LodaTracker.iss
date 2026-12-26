@@ -1,7 +1,7 @@
 ; Inno Setup script: turns the PyInstaller folder into "Loda Tracker Setup.exe".
 ; Installs for the current user only (no admin prompt).
 #define AppName "Loda Tracker"
-#define AppVersion "1.0.3"
+#define AppVersion "1.1.0"
 
 [Setup]
 AppId={{7B1E4D52-3C1A-4F7E-9B7D-4C0A2D5E1A10}
@@ -21,6 +21,8 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+; the app (1.1.0 and later) and its checks hold this while they run, see app/single.py
+AppMutex=LodaTracker
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
@@ -39,3 +41,42 @@ Filename: "{app}\Loda Tracker.exe"; Description: "Open Loda Tracker"; Flags: now
 [Registry]
 ; remove the "Open at login" entry on uninstall
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "LodaTracker"; Flags: uninsdeletevalue dontcreatekey
+
+[Code]
+{ 1.0.x has no mutex, and one left running would write old-style data over the new. Close it here,
+  but never in the middle of a check. }
+function RunningCount(Extra: String): Integer;
+var
+  Wmi: Variant;
+begin
+  try
+    Wmi := CreateOleObject('WbemScripting.SWbemLocator').ConnectServer('.', 'root\CIMV2');
+    Result := Wmi.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE Name = "Loda Tracker.exe"' + Extra).Count;
+  except
+    Result := -1;
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code, Tries: Integer;
+begin
+  Result := '';
+  while RunningCount(' AND CommandLine LIKE "%--run-check%"') > 0 do
+    if SuppressibleMsgBox('Loda Tracker is checking your packages right now.' + #13#10#13#10 +
+        'Wait until the check has finished, then click Retry.', mbError, MB_RETRYCANCEL, IDCANCEL) = IDCANCEL then
+    begin
+      Result := 'A check is still running. Run this installer again when it has finished.';
+      Exit;
+    end;
+  if RunningCount('') <> 0 then
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM "Loda Tracker.exe"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Tries := 0;
+  while (RunningCount('') > 0) and (Tries < 20) do
+  begin
+    Sleep(250);
+    Tries := Tries + 1;
+  end;
+  if RunningCount('') > 0 then
+    Result := 'Loda Tracker is still open. Quit it from the icon near the clock, then run this installer again.';
+end;
