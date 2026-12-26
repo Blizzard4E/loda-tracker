@@ -205,7 +205,6 @@ function bindCommon() {
   };
   $app.querySelectorAll("[data-route]").forEach((b) => (b.onclick = async () => {
     S.route = b.dataset.route;
-    if (S.route === "connectors") S.shares = null;  // read the links again
     if (S.route === "errors") {
       S.errors = await api.list_errors();
       render();
@@ -381,6 +380,8 @@ function renderOrders() {
           .map(([k, l]) => `<option value="${k}" ${f.sort === k ? "selected" : ""}>${l}</option>`).join("")}
       </select>
       <input class="input search" id="search" placeholder="Search name, number, tag" value="${esc(f.search)}">
+      ${v.connectors.vercel.connected ? h`<button class="btn share-btn" id="share" aria-label="Share" title="Share">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg></button>` : ""}
     </section>
 
     <section class="list">
@@ -437,6 +438,8 @@ function bindOrders() {
   }));
   document.getElementById("tagFilter").onchange = (e) => { S.filter.tag = e.target.value; saveFilter(); render(); };
   document.getElementById("sortSel").onchange = (e) => { S.filter.sort = e.target.value; saveFilter(); render(); };
+  const share = document.getElementById("share");
+  if (share) share.onclick = () => openShare();
   const s = document.getElementById("search");
   s.oninput = (e) => {
     S.filter.search = e.target.value;
@@ -603,7 +606,8 @@ function bindConnectors() {
   const on = (id, f) => { const b = document.getElementById(id); if (b) b.onclick = f; };
   on("neonOn", openNeon);
   on("neonOff", openNeonOff);
-  bindSharing(on);
+  on("vercelOn", openVercel);
+  on("vercelOff", openVercelOff);
   clearTimeout(connTimer);
   connTimer = setTimeout(refreshConnectors, 2000);
 }
@@ -611,27 +615,14 @@ function bindConnectors() {
 /* ---------- the sharing page and its links ---------- */
 function renderSharing() {
   const { neon: n, vercel: v } = S.view.connectors;
-  const card = h`<div class="panel ${n.connected ? "" : "locked"}"><div class="conn"><div><h2>Sharing page</h2>
+  return h`<div class="panel ${n.connected ? "" : "locked"}"><div class="conn"><div><h2>Sharing page</h2>
       <p>A web page on your own Vercel account where people you send a link to can see the orders you choose. They can look, not change anything.</p>
-      ${v.connected ? `<div class="conn-state"><span><span class="dot" style="background:var(--st-ready)"></span><b>Connected</b></span><span class="selectable">${esc(v.url.replace("https://", ""))}</span></div>` : ""}</div>
+      ${v.connected ? `<div class="conn-state"><span><span class="dot" style="background:var(--st-ready)"></span><b>Connected</b></span><span class="selectable">${esc(v.url.replace("https://", ""))}</span></div>
+        <div class="hint">Make and manage links with the share button on the Orders page.</div>` : ""}</div>
     <div class="side">${v.connected ? `<button class="btn" id="vercelOff">Disconnect</button>`
       : n.connected ? `<button class="btn primary" id="vercelOn">Connect Vercel</button>`
       : `<button class="btn" disabled>Connect Neon first</button>`}</div></div></div>`;
-  if (!v.connected) return card;
-  const list = S.shares;
-  const rows = !list ? `<div class="link-row"><span class="muted">Loading links</span></div>`
-    : list.error ? `<div class="link-row"><span class="error-text">${esc(list.error)}</span></div>`
-    : !list.shares.length ? `<div class="link-row"><span class="muted">No links yet</span></div>`
-    : list.shares.map((l) => h`<div class="link-row" data-link="${esc(l.id)}"><div>
-        <div class="tags">${l.all_tags ? `<b style="font-weight:500">All tags</b>` : l.tags.map((t) => tagChip(t)).join("")}</div>
-        <div class="url">${esc(v.url.replace("https://", ""))}/s/${esc(l.id.slice(0, 4))}…${esc(l.id.slice(-4))}</div></div>
-      <div class="made">Made ${esc(parseTime(l.created).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }))}</div>
-      <div class="actions"><button class="btn small" data-copy>Copy</button><button class="btn small danger" data-end>Turn off</button></div></div>`).join("");
-  return h`${card}<div class="panel"><div class="links-head"><div><b>Shared links</b><span>Anyone with a link can open it until you turn it off.</span></div>
-    <button class="btn primary" id="newLink" ${S.view.tags.length ? "" : `disabled title="Add a tag to an order first"`}>New link</button></div>${rows}</div>`;
 }
-
-const linkUrl = (id) => `${S.view.connectors.vercel.url}/s/${id}`;
 
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch { /* not allowed in this window: the old way */ }
@@ -642,37 +633,49 @@ async function copyText(text) {
   return ok;
 }
 
-async function loadShares() {
-  S.shares = await api.list_shares().catch(() => ({ error: "Links can't be shown right now." }));
-  if (S.route === "connectors") render();
-}
+const readShares = () => api.list_shares().catch(() => ({ error: "Links can't be shown right now." }));
 
-function bindSharing(on) {
-  on("vercelOn", openVercel);
-  on("vercelOff", openVercelOff);
-  on("newLink", openNewLink);
-  if (S.view.connectors.vercel.connected && !S.shares && !S.loadingShares) {
-    S.loadingShares = true;
-    loadShares().finally(() => (S.loadingShares = false));
-  }
-  $app.querySelectorAll("[data-link]").forEach((row) => {
+/* All links, newest first. `list` when it was just read, else it is read here. */
+async function openShare(list) {
+  const d = openDialog("Share", h`<div class="links-head"><span>Anyone with a link can open it until you turn it off.</span>
+      <button type="button" class="btn primary" id="newLink" ${S.view.tags.length ? "" : `disabled title="Add a tag to an order first"`}>New link</button></div>
+    <div class="links" id="links"><div class="link-row muted">Loading links</div></div>`);
+  d.form.classList.add("share");
+  document.getElementById("cancel").textContent = "Close";
+  document.getElementById("newLink").onclick = openNewLink;
+  const r = list || await readShares();
+  if (!d.form.isConnected) return;  // closed meanwhile
+  const site = S.view.connectors.vercel.url;
+  const box = document.getElementById("links");
+  box.innerHTML = r.error ? `<div class="link-row error-text">${esc(r.error)}</div>`
+    : !r.shares.length ? `<div class="link-row muted">No links yet</div>`
+    : r.shares.map((l) => h`<div class="link-row" data-link="${esc(l.id)}"><div>
+        <div class="tags">${l.all_tags ? `<b style="font-weight:500">All tags</b>` : l.tags.map((t) => tagChip(t)).join("")}</div>
+        <div class="made">Made ${esc(parseTime(l.created).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }))}
+          <span class="url">…${esc(l.id.slice(-4))}</span></div></div>
+      <div class="actions"><button type="button" class="btn small" data-copy>Copy</button><button type="button" class="btn small danger" data-end>Turn off</button></div></div>`).join("");
+  box.querySelectorAll("[data-link]").forEach((row) => {
     const id = row.dataset.link, copy = row.querySelector("[data-copy]");
     copy.onclick = async () => {
-      copy.textContent = (await copyText(linkUrl(id))) ? "Copied" : "Not copied";
+      copy.textContent = (await copyText(`${site}/s/${id}`)) ? "Copied" : "Not copied";
       setTimeout(() => (copy.textContent = "Copy"), 2000);
     };
-    row.querySelector("[data-end]").onclick = () => openEndLink(S.shares.shares.find((l) => l.id === id));
+    row.querySelector("[data-end]").onclick = () => openEndLink(r.shares.find((l) => l.id === id));
   });
 }
+
+/* Cancel in a dialog opened from Share goes back to Share */
+function backToShare(d) { document.getElementById("cancel").onclick = () => { if (!d.form.dataset.busy) openShare(); }; }
 
 function openEndLink(link) {
   const d = openDialog("Turn off this link?", h`<div class="tags" style="margin-bottom:12px">${link.all_tags ? "<b>All tags</b>" : link.tags.map((t) => tagChip(t)).join("")}</div>
     <p>People who have it will see nothing. It can't be turned on again, but you can make a new link.</p>`,
     `<button class="btn danger" id="go">Turn off</button>`);
+  backToShare(d);
   d.form.onsubmit = async (e) => {
     e.preventDefault();
     const r = await d.run(document.getElementById("go"), "Turning off", () => api.end_share(link.id));
-    if (r && !r.error) { closeOverlay(); loadShares(); }
+    if (r && !r.error) openShare(await readShares());
   };
 }
 
@@ -684,6 +687,7 @@ function openNewLink() {
     <div class="allpick"><div><b>All tags</b><span class="d">Every order that has a tag, including tags you add later.</span></div>
       <label class="switch"><input type="checkbox" id="all" aria-label="All tags"><span></span></label></div>
     <div class="note" id="who"></div>`, `<button class="btn primary" id="go" disabled>Create link</button>`);
+  backToShare(d);
   const all = document.getElementById("all"), go = document.getElementById("go");
   const draw = () => {
     d.form.querySelectorAll("[data-pick]").forEach((b) => {
@@ -707,7 +711,7 @@ function openNewLink() {
     if (go.disabled) return;
     const r = await d.run(go, "Creating", () => api.add_share(all.checked ? [] : [...picked], all.checked));
     if (r && r.error) draw();
-    if (r && !r.error) { closeOverlay(); loadShares(); }
+    if (r && !r.error) openShare(await readShares());
   };
 }
 
@@ -723,15 +727,14 @@ function openVercel() {
   d.form.onsubmit = async (e) => {
     e.preventDefault();
     const r = await d.run(document.getElementById("go"), "Setting up, about a minute", () => api.vercel_connect(input.value));
-    if (r && !r.error) { S.shares = null; connectorsDone(); }
+    if (r && !r.error) connectorsDone();
   };
   input.focus();
 }
 
 function openVercelOff() {
-  const n = S.shares && S.shares.shares ? S.shares.shares.length : null;
   const d = openDialog("Disconnect Vercel?", h`
-    <p>${n === null ? "All links stop" : n === 0 ? "You have no links. New ones can't be made" : n === 1 ? "Your link stops" : `All ${n} links stop`}${n === 0 ? " until you connect again" : " working right away"}. Your online backup stays connected.</p>
+    <p>All links stop working right away. Your online backup stays connected.</p>
     <p>The page itself stays on your Vercel account, but shows nothing. To delete it as well, paste a Vercel token.</p>
     <label class="field"><span>Vercel token (optional)</span><input class="input mono" type="password" id="secret" autocomplete="off" spellcheck="false" placeholder="Leave empty to keep the page"></label>
     <button type="button" class="btn" id="site" style="margin-bottom:14px">Open Vercel</button>`,
@@ -741,7 +744,6 @@ function openVercelOff() {
     e.preventDefault();
     const r = await d.run(document.getElementById("go"), "Disconnecting", () => api.vercel_disconnect(document.getElementById("secret").value.trim() || null));
     if (!r || r.error) return;
-    S.shares = null;
     await connectorsDone();
     if (r.note) openDialog("Disconnected", `<p>${esc(r.note)}</p>`).form.querySelector("#cancel").textContent = "Close";
   };
