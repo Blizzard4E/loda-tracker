@@ -81,6 +81,8 @@ def _explain(e):
         return "The backup is gone from your Neon database. Disconnect, then connect again to make a new one."
     if code == "42501":
         return "That Neon login isn't allowed to set up the backup. Use the database owner's connection string."
+    if code == "53100":
+        return "Your Neon database is full. Free up space in Neon, or connect a new project."
     if code:
         return f"Neon refused the request (code {code})."
     if isinstance(e, ssl.SSLError):

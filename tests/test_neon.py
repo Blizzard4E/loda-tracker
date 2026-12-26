@@ -139,6 +139,9 @@ class NeonDownTests(DataCase):
         self.assertEqual(api.delete_order("NEW1"), {"ok": True})
         return api
 
+    def test_full_database_is_said_plainly(self):
+        self.assertIn("is full", neon._explain(neon.pg.DatabaseError({"C": "53100", "M": "project size limit exceeded"})))
+
     def test_check_and_edits_work_with_neon_down(self):
         credentials.save_secret("neon", DSN)
         store.save_settings(neon={"host": "h", "pending": False})

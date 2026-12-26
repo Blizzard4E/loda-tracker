@@ -125,11 +125,17 @@ button { font: inherit; color: inherit; }
 }
 .nav button:hover { color: var(--text); background: var(--line-2); }
 .nav button.on { color: var(--text); background: var(--line-2); font-weight: 500; }
+.nav .alert-dot { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--danger); vertical-align: middle; }
+.nav .alert-dot[hidden] { display: none; }
 .nav .count {
   display: inline-block; min-width: 17px; padding: 0 5px; margin-left: 4px; border-radius: 9px;
   font-size: 11px; line-height: 17px; text-align: center; background: var(--danger); color: #fff;
 }
 .topbar .spacer { flex: 1; }
+#sync { display: flex; flex: none; } #sync:empty { display: none; }
+.sync { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
+.sync:hover { background: var(--line-2); color: var(--text); }
+.sync.bad, .sync.bad:hover { color: var(--danger); }
 .last-check { font-size: 12.5px; color: var(--muted); text-align: right; line-height: 1.3; }
 .last-check b { font-weight: 500; color: var(--text); }
 .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }

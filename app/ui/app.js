@@ -153,6 +153,17 @@ if (CHROME === "win") {
   }
 }
 
+/* cloud in the top bar: is the online backup up to date? Nothing is shown when Neon isn't connected. */
+function syncIcon() {
+  const n = S.view.connectors.neon;
+  if (!n.connected) return "";
+  const [cls, text, mark] = n.error ? ["bad", "Your online backup isn't up to date. Click to see why.", "M12 11v3M12 17h.01"]
+    : n.busy || n.pending ? ["", "Saving your latest changes online", "M12 17v-5M9.5 14l2.5-2.5 2.5 2.5"]
+    : ["", `Backed up online ${n.backed_up_at ? ago(n.backed_up_at) : ""}`, "M9.5 14l2 2 3.5-4"];
+  return h`<button class="sync ${cls}" data-route="connectors" aria-label="${esc(text)}" title="${esc(text)}">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 19a5 5 0 0 1-.6-9.96A6 6 0 0 1 18 10.5a4.3 4.3 0 0 1-.5 8.5z"/><path d="${mark}"/></svg></button>`;
+}
+
 function render() {
   if (S.route === "setup") return renderSetup();
   const v = S.view;
@@ -168,10 +179,11 @@ function render() {
       <nav class="nav">
         <button data-route="orders" class="${S.route === "orders" ? "on" : ""}">Orders</button>
         <button data-route="errors" class="${S.route === "errors" ? "on" : ""}">Errors${errCount ? `<span class="count">${errCount}</span>` : ""}</button>
-        <button data-route="connectors" class="${S.route === "connectors" ? "on" : ""}">Connectors</button>
+        <button data-route="connectors" class="${S.route === "connectors" ? "on" : ""}">Connectors<span class="alert-dot" id="connDot" role="img" aria-label="Backup not up to date" title="Your online backup isn't up to date" ${S.view.connectors.neon.error ? "" : "hidden"}></span></button>
         <button data-route="settings" class="${S.route === "settings" ? "on" : ""}">Settings</button>
       </nav>
       <div class="spacer pywebview-drag-region"></div>
+      <span id="sync">${syncIcon()}</span>
       <div class="last-check"><span class="dot" style="background:${lastDot}"></span>${lastTxt}</div>
       ${nextCheckBox()}
       <button class="btn" id="addOrder">Add order</button>
@@ -196,15 +208,8 @@ function render() {
   if (S.route === "settings") bindSettings();
 }
 
-function bindCommon() {
-  const fc = document.getElementById("forceClose");
-  if (fc) fc.onclick = async () => {
-    fc.disabled = true; fc.textContent = "Closing…";
-    const r = await api.force_close_phone();
-    if (r.error) alert(r.error);
-    S.phone = await api.phone_state(); render();
-  };
-  $app.querySelectorAll("[data-route]").forEach((b) => (b.onclick = async () => {
+function bindRoutes(root) {
+  root.querySelectorAll("[data-route]").forEach((b) => (b.onclick = async () => {
     S.route = b.dataset.route;
     if (S.route === "errors") {
       S.errors = await api.list_errors();
@@ -215,6 +220,17 @@ function bindCommon() {
     }
     render();
   }));
+}
+
+function bindCommon() {
+  const fc = document.getElementById("forceClose");
+  if (fc) fc.onclick = async () => {
+    fc.disabled = true; fc.textContent = "Closing…";
+    const r = await api.force_close_phone();
+    if (r.error) alert(r.error);
+    S.phone = await api.phone_state(); render();
+  };
+  bindRoutes($app);
   const ao = document.getElementById("addOrder");
   if (ao) ao.onclick = () => { if (S.route !== "orders") { S.route = "orders"; render(); } openEditor(null); };
   const lu = document.getElementById("lodaUpdate");
@@ -347,6 +363,12 @@ setInterval(async () => {
     const c = await api.check_progress();
     const ps = await api.phone_state();
     if (!!ps.runaway !== !!(S.phone || {}).runaway) { S.phone = ps; render(); }
+    if (S.route !== "connectors") {  // that page keeps itself up to date
+      S.view.connectors = await api.connectors_state();
+      const dot = document.getElementById("connDot"), box = document.getElementById("sync");
+      if (dot) dot.hidden = !S.view.connectors.neon.error;
+      if (box) { box.innerHTML = syncIcon(); bindRoutes(box); }
+    }
     if (c.running && !S.check.running) {
       S.check = c; S.checkShown = true; render(); pollCheck();
     } else if (due && !c.running) {
