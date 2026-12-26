@@ -40,7 +40,7 @@ echo [4/5] Packaging the app ...
   --icon "%CD%\build\icon.ico" ^
   --add-data "%CD%\app\ui;ui" ^
   --hidden-import engine --hidden-import android --hidden-import store ^
-  --hidden-import schedule --hidden-import autostart --hidden-import credentials ^
+  --hidden-import schedule --hidden-import autostart --hidden-import credentials --hidden-import single ^
   --paths "%CD%\app" --collect-all uiautomator2 --collect-all adbutils --collect-all webview --collect-all pystray ^
   --distpath build\dist --workpath build\work --specpath build ^
   app\main.py || goto :fail

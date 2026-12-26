@@ -20,6 +20,21 @@ class DataError(RuntimeError):
     """The saved data can't be used safely. The message is shown to the user as it is."""
 
 
+def try_lock(f):
+    """Lock an open file for this process, without waiting. The system frees it if the process dies."""
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
 class _DataLock:
     """One writer at a time, across threads and across the app and the --run-check process."""
     def __init__(self):
@@ -29,23 +44,17 @@ class _DataLock:
     def __enter__(self):
         self._thread.acquire()
         try:
-            f = open(os.path.join(os.path.dirname(ORDERS), "data.lock"), "a+b")
+            try:
+                f = open(os.path.join(os.path.dirname(ORDERS), "data.lock"), "a+b")
+            except OSError as e:
+                raise DataError(f"Loda Tracker can't write to its data folder ({e.strerror or 'disk error'}). "
+                                "Nothing was changed.") from None
             end = time.time() + 30
-            while True:
-                try:
-                    if sys.platform == "win32":
-                        import msvcrt
-                        f.seek(0)
-                        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-                    else:
-                        import fcntl
-                        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except OSError:
-                    if time.time() > end:
-                        f.close()
-                        raise DataError("Loda Tracker's data is in use by another program. Try again in a moment.")
-                    time.sleep(0.05)
+            while not try_lock(f):
+                if time.time() > end:
+                    f.close()
+                    raise DataError("Loda Tracker's data is in use by another program. Try again in a moment.")
+                time.sleep(0.05)
             self._file = f
         except BaseException:
             self._thread.release()

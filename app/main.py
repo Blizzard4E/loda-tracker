@@ -13,6 +13,7 @@ import android  # noqa: E402
 import autostart  # noqa: E402
 import credentials  # noqa: E402
 import schedule  # noqa: E402
+import single  # noqa: E402
 import store  # noqa: E402
 
 UI_DIR = os.path.join(HERE, "ui")
@@ -599,6 +600,14 @@ def _mac_traffic_lights(window):
         print("traffic lights:", e, flush=True)
 
 
+def _show(window):
+    window.show()
+    try:
+        window.restore()
+    except Exception:
+        pass
+
+
 def _tray(api, window):
     """Windows system-tray icon: Open, Check now, Quit."""
     try:
@@ -609,11 +618,7 @@ def _tray(api, window):
         return
 
     def show(icon=None, item=None):
-        window.show()
-        try:
-            window.restore()
-        except Exception:
-            pass
+        _show(window)
 
     def check(icon=None, item=None):
         api.run_check()
@@ -637,11 +642,17 @@ def main():
     _start_logging()
     print("starting, platform", sys.platform, "frozen", getattr(sys, "frozen", False), flush=True)
     try:
+        if not single.claim(at_login="--at-login" in sys.argv):
+            print("already running", flush=True)
+            return
+        single.installer_mutex()
         store.prepare()
-    except store.DataError as e:
+    except (store.DataError, OSError) as e:
         print("data not opened:", e, flush=True)
-        webview.create_window("Loda Tracker", html=DATA_PAGE % html.escape(str(e)), js_api=DataPageApi(),
-                              width=560, height=420, background_color="#151514")
+        text = str(e) if isinstance(e, store.DataError) else "Loda Tracker can't write to its data folder."
+        window = webview.create_window("Loda Tracker", html=DATA_PAGE % html.escape(text), js_api=DataPageApi(),
+                                       width=560, height=420, background_color="#151514")
+        single.watch(lambda: _show(window))
         webview.start()
         return
     api = Api()
@@ -660,6 +671,7 @@ def main():
         window = webview.create_window("Loda Tracker", html=PORT_PAGE, js_api=api,
                                        width=520, height=420, background_color="#151514")
     api._window = window
+    single.watch(lambda: _show(window))
     try:
         autostart.refresh()
     except Exception:
@@ -692,5 +704,6 @@ if __name__ == "__main__":
             except OSError:
                 sys.stdout = sys.stderr = open(os.devnull, "w")
         import engine
+        single.installer_mutex()
         sys.exit(engine.main(window=False, test_unexpected="--test-unexpected" in sys.argv))
     main()

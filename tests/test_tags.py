@@ -124,6 +124,10 @@ class TagTests(unittest.TestCase):
             self.assertRaisesRegex(store.DataError, "original files were kept", store.prepare)
         self.assertEqual(self.snapshot(), before)
 
+    def test_data_folder_that_cannot_be_written(self):
+        with patch.object(store, "ORDERS", str(self.dir / "gone" / "orders.json")):
+            self.assertRaisesRegex(store.DataError, "data folder", store.prepare)
+
     def test_lost_tags_or_newer_data_is_refused(self):
         self.old_data()
         store.prepare()
