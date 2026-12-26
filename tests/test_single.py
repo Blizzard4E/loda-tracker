@@ -1,3 +1,4 @@
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,9 +29,9 @@ class SingleCopyTests(unittest.TestCase):
         return p, p.stdout.readline().strip()
 
     def test_second_launch_shows_the_first_and_a_crash_frees_it(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)  # runs last, when no process holds app.lock any more
-        t = folder.name
+        t = tempfile.mkdtemp()
+        # on Windows a venv's python.exe has a child that can hold app.lock a moment longer
+        self.addCleanup(shutil.rmtree, t, ignore_errors=True)
         first, got = self.start(t)
         self.assertEqual(got, "True")
         self.assertEqual(self.start(t, "login")[1], "False")
