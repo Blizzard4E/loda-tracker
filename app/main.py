@@ -13,10 +13,12 @@ import android  # noqa: E402
 import autostart  # noqa: E402
 import credentials  # noqa: E402
 import loda  # noqa: E402
+import lodaweb  # noqa: E402
 import neon  # noqa: E402
 import schedule  # noqa: E402
 import single  # noqa: E402
 import store  # noqa: E402
+import tidy  # noqa: E402
 import vercel  # noqa: E402
 
 UI_DIR = os.path.join(HERE, "ui")
@@ -122,12 +124,23 @@ class Api:
         s = store.settings()
         return {"setup_done": s["setup_done"], "theme": s.get("theme", "dark"), "platform": "mac" if android.IS_MAC else "windows" if android.IS_WIN else "other"}
 
+    # --- how checks read Loda ---
+    def set_way(self, way):
+        """'web' (Loda's own page) or 'phone' (the Android emulator)."""
+        if way not in ("web", "phone") or (way == "web" and not lodaweb.SUPPORTED):
+            return {"error": "That isn't available on this computer."}
+        if self.check["running"]:
+            return {"error": "A check is running. Wait for it to finish."}
+        store.save_settings(way=way)
+        return {"ok": True, "way": way}
+
     # --- setup ---
     def setup_status(self):
         st = android.status()
         st["loda_installed"] = android.loda_installed() if android.phone_running() else None
         st["phone_running"] = android.phone_running()
         st["loda_version"] = store.settings()["loda_installed"] if st["phone"] else None
+        st["way"], st["web_supported"] = lodaweb.way(), lodaweb.SUPPORTED
         return st
 
     def hypervisor(self):
@@ -279,7 +292,7 @@ class Api:
 
     def loda_state(self):
         s = store.settings()
-        update = loda.is_newer(s["loda_newest"], s["loda_installed"])
+        update = lodaweb.way() != "web" and loda.is_newer(s["loda_newest"], s["loda_installed"])
         return {"installed": s["loda_installed"], "newest": s["loda_newest"], "update": update,
                 "required": update and bool(s["loda_failed"]),
                 "hidden": s["loda_not_now"] == s["loda_newest"], "job": dict(self.loda_job)}
@@ -299,6 +312,8 @@ class Api:
     def _tell_if_required(self):
         """One notification per version, only when checks fail and Loda is out of date."""
         s = self.loda_state()
+        if lodaweb.way() != "phone":
+            return
         if s["required"] and store.settings()["loda_notified"] != s["newest"] and self._notify(
                 f"The last check failed and Loda is out of date. Open Loda Tracker to update it to {s['newest']}."):
             store.save_settings(loda_notified=s["newest"])
@@ -306,7 +321,7 @@ class Api:
     def _ask_newest(self):
         """Google's public page, at most once a day. If it can't be read, nothing happens."""
         s = store.settings()
-        if not (s["setup_done"] and s["loda_installed"]) or 0 <= time.time() - s["loda_asked"] < 86400:
+        if lodaweb.way() == "web" or not (s["setup_done"] and s["loda_installed"]) or 0 <= time.time() - s["loda_asked"] < 86400:
             return
         store.save_settings(loda_asked=time.time())  # first, so a failure waits a day too
         new = loda.newest()
@@ -372,7 +387,7 @@ class Api:
         return {"ok": ok} if ok else {"error": "The phone is still running. Restart the computer to end it."}
 
     def finish_setup(self):
-        store.save_settings(setup_done=True)
+        store.save_settings(setup_done=True, way=lodaweb.way() if lodaweb.way() != "try" else None)
         return {"ok": True}
 
     # --- checks ---
@@ -388,12 +403,13 @@ class Api:
             self.phone["open"] = False
         args = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, os.path.abspath(__file__)]
         args += ["--run-check"] + (["--test-unexpected"] if test_unexpected else [])
+        ways = {"try": ["web", "phone"]}.get(lodaweb.way(), [lodaweb.way()])
 
-        def attempt():
+        def attempt(way):
             # Only the worker holding check.lock may stop an existing emulator.
             kw = {"creationflags": 0x08000000} if android.IS_WIN else {}
             env = dict(android.env(), PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
-            p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            p = subprocess.Popen(args + ["--way=" + way], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                  encoding="utf-8", errors="replace", env=env, **kw)
             for line in p.stdout:
                 line = line.rstrip()
@@ -408,12 +424,19 @@ class Api:
                     if n:
                         self.check["lines"].append(f"--- that try failed; trying again in 30s (retry {n} of {retries}) ---")
                         time.sleep(30)
-                    before = len(store.runs())
-                    ok = attempt()
-                    r = store.runs()
-                    if not ok and len(r) > before and not r[-1]["ok"]:
-                        failed.append(r[-1]["id"])
+                    for way in ways:
+                        if way != ways[0]:
+                            self.check["lines"].append("--- Loda's web page didn't work; using the Android phone ---")
+                        before = len(store.runs())
+                        ok = attempt(way)
+                        r = store.runs()
+                        if not ok and len(r) > before and not r[-1]["ok"]:
+                            failed.append(r[-1]["id"])
+                        if ok:
+                            break
                     if ok:
+                        if way == "web" and store.settings()["way"] is None:
+                            store.save_settings(way="web")  # it works here: no need for the phone any more
                         break
                 self.check["ok"] = ok
                 if not test_unexpected:
@@ -426,6 +449,7 @@ class Api:
                 self.check["ok"] = False
             finally:
                 self._phone_grace = time.time() + 60
+                tidy.after_check()
                 self.check["running"] = False
                 self._sync.changed()
 
@@ -512,6 +536,8 @@ class Api:
         v["login"] = self.login_info()
         v["loda"] = self.loda_state()
         v["connectors"] = self.connectors_state()
+        v["way"] = lodaweb.way()
+        v["web_supported"] = lodaweb.SUPPORTED
         return v
 
     # --- saved Loda login ---
@@ -526,12 +552,18 @@ class Api:
             credentials.save(user, password)
         except (ValueError, OSError) as e:
             return {"error": str(e)}
-        store.save_settings(login_failures=0)
+        self._forget_session()
+        store.save_settings(login_failures=0, web_login_failures=0)
         return self.login_info()
 
     def clear_login(self):
         credentials.clear()
+        self._forget_session()
         return self.login_info()
+
+    def _forget_session(self):
+        if not self.check["running"]:  # the browser is only there during a check
+            lodaweb.forget_session()
 
     def save_order(self, no, name, tags, old_no=None):
         try:
@@ -553,11 +585,19 @@ class Api:
         return {"ok": True}
 
     def save_settings(self, changes):
-        allowed = {k: v for k, v in changes.items() if k in ("theme", "retries")}
+        allowed = {k: v for k, v in changes.items() if k in ("theme", "retries", "keep_errors")}
         if "retries" in allowed:
             allowed["retries"] = max(0, min(3, int(allowed["retries"])))
+        if "keep_errors" in allowed:
+            allowed["keep_errors"] = max(5, min(100, int(allowed["keep_errors"])))
         store.save_settings(**allowed)
+        if "keep_errors" in allowed:
+            tidy.after_check()
         return {"ok": True}
+
+    def errors_over(self, keep):
+        """How many errors that limit would delete now."""
+        return len(tidy.over(max(5, min(100, int(keep)))))
 
     def rename_tag(self, tag_id, name):
         try:
@@ -677,10 +717,9 @@ class Api:
 
     def remove_errors(self, ids):
         """Remove errors from the list and delete their screenshots and logs."""
-        import shutil
         ids = [os.path.basename(i) for i in ids]
         for i in ids:
-            shutil.rmtree(os.path.join(android.DATA, "runs", i), ignore_errors=True)
+            tidy.remove_run(i)
         store.update_error_state(removed=ids)
         return {"ok": True}
 
@@ -688,9 +727,10 @@ class Api:
         d = os.path.join(android.DATA, "runs", os.path.basename(run_id))
         shots = []
         for f in sorted(os.listdir(d)):
-            if f.endswith(".png"):
+            kind = {".png": "png", ".jpg": "jpeg"}.get(os.path.splitext(f)[1])
+            if kind:
                 with open(os.path.join(d, f), "rb") as fh:
-                    shots.append({"name": f, "data": "data:image/png;base64," + base64.b64encode(fh.read()).decode()})
+                    shots.append({"name": f, "data": f"data:image/{kind};base64," + base64.b64encode(fh.read()).decode()})
         return {"id": run_id, "report": open(os.path.join(d, "report.txt"), encoding="utf-8", errors="replace").read(), "shots": shots}
 
     def export_error(self, run_id):
@@ -732,9 +772,12 @@ APP_LOG = os.path.join(android.DATA, "app.log")
 HANG_LOG = os.path.join(android.DATA, "hang.log")
 
 
-def _start_logging():
+def _start_logging(only_copy):
     """A windowed app has nowhere to print errors: send them to app.log, and crash traces too."""
     import faulthandler
+    if only_copy:  # another copy would have these files open
+        tidy.trim(APP_LOG)
+        tidy.trim(HANG_LOG)
     f = open(APP_LOG, "a", encoding="utf-8", buffering=1, errors="replace")
     f.write(f"\n===== app started {datetime.now().isoformat(timespec='seconds')} =====\n")
     if sys.stderr is None or getattr(sys, "frozen", False):
@@ -853,10 +896,17 @@ def _tray(api, window):
 def main():
     import webview
     webview.settings["DRAG_REGION_DIRECT_TARGET_ONLY"] = True  # buttons in the top bar stay clickable
-    _start_logging()
+    problem = None
+    try:
+        only_copy = single.claim(at_login="--at-login" in sys.argv)
+    except (store.DataError, OSError) as e:
+        only_copy, problem = False, e
+    _start_logging(only_copy)
     print("starting, platform", sys.platform, "frozen", getattr(sys, "frozen", False), flush=True)
     try:
-        if not single.claim(at_login="--at-login" in sys.argv):
+        if problem:
+            raise problem
+        if not only_copy:
             print("already running", flush=True)
             return
         store.prepare()
@@ -917,6 +967,9 @@ if __name__ == "__main__":
                 sys.stdout = sys.stderr = open(1, "w", encoding="utf-8", buffering=1, closefd=False)
             except OSError:
                 sys.stdout = sys.stderr = open(os.devnull, "w")
+        way = next((a[6:] for a in sys.argv if a.startswith("--way=")), None) or lodaweb.way()
+        if way in ("web", "try"):
+            sys.exit(lodaweb.main(test_unexpected="--test-unexpected" in sys.argv))
         import engine
         sys.exit(engine.main(window=False, test_unexpected="--test-unexpected" in sys.argv))
     main()

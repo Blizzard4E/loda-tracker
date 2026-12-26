@@ -403,7 +403,7 @@ function stepLine(lines) {
   const steps = lines.filter((l) => /STEP \d+:/.test(l));
   const last = steps[steps.length - 1] || "";
   const m = last.match(/STEP (\d+): (.*?)\s+\(expecting/);
-  return m ? `Step ${m[1]} · ${m[2]}` : "Starting the phone";
+  return m ? `Step ${m[1]} · ${m[2]}` : "Starting";
 }
 
 function renderCheckbar() {
@@ -965,18 +965,21 @@ function renderErrors() {
           <button class="btn" id="exportErr">Export as zip</button>
           <button class="btn ghost" id="removeErr">Remove</button>
         </div>
-        <div class="note" style="margin-top:12px">
+        ${S.view.way === "web" ? h`<div class="note" style="margin-top:12px">
+          <div class="muted" style="font-size:12.5px;margin-bottom:8px">Loda or the internet may have been down for a moment. Check again; if it keeps happening, export this error and send it over.</div>
+          <button class="btn primary" data-phone-check ${S.check.running ? "disabled" : ""}>Check again</button>
+        </div>` : h`<div class="note" style="margin-top:12px">
           <b>Fix it in the phone</b>
           <div class="muted" style="font-size:12.5px;margin:4px 0 8px">${/unrecognised screen/.test(d.report)
             ? "It stopped on a screen it doesn't know, often a pop-up or warning in Loda. Open the phone, close it with its <b>X</b>, make sure you're still logged in, then close the phone and check again. If it keeps happening, export this error and send it over."
             : "Opens the phone with Loda, so you can look at what happened, log in again or close a pop-up. Then close the phone and check again."}</div>
           ${phoneControls(true)}
-        </div>
+        </div>`}
         <div class="section-title">Screenshots (taken before each tap, last one shows where it stopped)</div>
-        <div class="shots">${d.shots.map((s, n) => h`<div class="shot" data-shot="${n}"><img src="${s.data}"><div class="cap">${esc(s.name.replace(".png", ""))}</div></div>`).join("")}</div>
+        <div class="shots">${d.shots.map((s, n) => h`<div class="shot" data-shot="${n}"><img src="${s.data}"><div class="cap">${esc(s.name.replace(/\.(png|jpg)$/, ""))}</div></div>`).join("")}</div>
         <div class="section-title">Report</div>
         <pre class="report">${esc(d.report)}</pre>
-        <div class="hint" style="margin-top:10px">The export holds these screenshots and logs. Screenshots of the login page show your phone number.</div>
+        <div class="hint" style="margin-top:10px">The export holds these screenshots and logs. They show details of your Loda account.</div>
         <div class="error-text" id="expMsg" style="color:var(--muted);margin-top:6px"></div>`
         : `<div class="muted">Select an error to see what happened.</div>`}</div>
     </div>`;
@@ -1096,22 +1099,52 @@ function renderSettings() {
         <span>If a scheduled check fails, try again this many times (30 s apart) before it counts as failed.
           A failure fixed by a retry shows under Errors as "Fixed by retry" and isn't counted.</span></div>
         <div class="seg" id="retrySeg">${[0, 1, 2, 3].map((n) => `<button data-retries="${n}" class="${(S.view.settings.retries ?? 1) === n ? "on" : ""}">${n}</button>`).join("")}</div></div>
+      <div class="panel-row"><div class="txt"><b>Keep the last errors</b>
+        <span>Older errors are deleted with their screenshots. From 5 to 100.</span></div>
+        <input type="number" class="input" id="keepErrors" min="5" max="100" value="${S.view.settings.keep_errors}" style="width:80px" ${S.check.running ? "disabled" : ""}></div>
       <div class="panel-row"><div class="txt"><b>Open at login</b>
         <span>Starts Loda Tracker minimised when you log in, so check times aren't missed. Checks only run while the app is open.</span></div>
         <label class="switch"><input type="checkbox" id="atLogin" ${sched.open_at_login ? "checked" : ""}><span></span></label></div>
     </div>
     ${renderLogin()}
+    ${renderWay()}
     <div class="panel">
-      <div class="panel-row"><div class="txt"><b>Open the phone</b><span>Shows the virtual phone in a window with Loda open: close a pop-up or log in again.</span></div>
+      ${S.view.way === "web" ? "" : h`<div class="panel-row"><div class="txt"><b>Open the phone</b><span>Shows the virtual phone in a window with Loda open: close a pop-up or log in again.</span></div>
         </div>
-      <div class="panel-row" style="padding-top:0">${phoneControls(false)}</div>
-      <div class="panel-row"><div class="txt"><b>Test the failsafe</b><span>Runs a check that deliberately leaves Loda, to confirm it stops and writes an error report.</span></div>
+      <div class="panel-row" style="padding-top:0">${phoneControls(false)}</div>`}
+      <div class="panel-row"><div class="txt"><b>Test the failsafe</b><span>Runs a check that deliberately goes to the wrong screen, to confirm it stops and writes an error report.</span></div>
         <button class="btn" id="testFail" ${S.check.running ? "disabled" : ""}>Run test</button></div>
       <div class="panel-row"><div class="txt"><b>Setup</b><span>Go through the first-time setup again.</span></div>
         <button class="btn" id="rerunSetup">Open setup</button></div>
       <div class="panel-row"><div class="txt"><b>Data folder</b><span>Orders, results, error reports and logs.</span></div>
         <button class="btn" id="reveal">Show in ${S.platform === "windows" ? "Explorer" : "Finder"}</button></div>
     </div>`;
+}
+
+/* Loda's web page or the Android phone. "try": the web page first, the phone if that fails, until it has worked once */
+function renderWay() {
+  if (!S.view.web_supported) return "";
+  const way = S.view.way;
+  return h`<div class="panel">
+      <div class="panel-row"><div class="txt"><b>Use the Android phone instead</b>
+        <span>${way === "web" ? "Checks read Loda's web page in a hidden browser. Turn this on only if that stops working: it needs the Android emulator, about 3.5 GB."
+          : way === "try" ? "The next check tries Loda's web page, which is faster and lighter. If that fails, it uses the Android phone as before. Once it has worked, the phone isn't needed any more."
+          : "Checks run Loda on the Android phone. Turn this off to use Loda's web page, which is faster and lighter."}</span></div>
+        <label class="switch"><input type="checkbox" id="usePhone" ${way === "phone" ? "checked" : ""} ${S.check.running ? "disabled" : ""}><span></span></label></div>
+    </div>`;
+}
+
+async function setWay(way) {
+  const r = await api.set_way(way);
+  if (r.error) alert(r.error); else S.view.way = way;
+  return !r.error;
+}
+
+async function openSetup() {
+  S.route = "setup";
+  Object.assign(S.setup, { step: 1, firstCheck: null });
+  await refreshSetupStatus();
+  render();
 }
 
 function renderLogin() {
@@ -1225,7 +1258,28 @@ function bindSettings() {
   if (lc) lc.onclick = async () => { S.view.login = await api.clear_login(); render(); };
   document.getElementById("testFail").onclick = () => startCheck(true);
   document.getElementById("reveal").onclick = () => api.reveal_data();
-  document.getElementById("rerunSetup").onclick = async () => { S.route = "setup"; S.setup.step = 1; await refreshSetupStatus(); render(); };
+  document.getElementById("rerunSetup").onclick = openSetup;
+  document.getElementById("keepErrors").onchange = async (e) => {
+    const n = Math.max(5, Math.min(100, Math.round(+e.target.value) || S.view.settings.keep_errors));
+    const gone = await api.errors_over(n);
+    if (gone && !confirm(gone === 1 ? "This deletes the oldest error." : `This deletes the ${gone} oldest errors.`)) return render();
+    await api.save_settings({ keep_errors: n });
+    await loadView();
+    if (!S.errors.some((x) => x.id === S.errorSel)) { S.errorSel = null; S.errorDetail = null; }
+    render();
+  };
+  const up = document.getElementById("usePhone");
+  if (up) up.onchange = async () => {
+    if (!up.checked) {
+      if (!S.view.login.saved) { render(); return openLogin(async (l) => { S.view.login = l; await setWay("web"); render(); }); }
+      await setWay("web");
+      return render();
+    }
+    const st = await api.setup_status();
+    if (st.tools_ready && st.phone) { await setWay("phone"); return render(); }
+    if (await setWay("phone")) return openSetup(); // the emulator still has to be installed
+    render();
+  };
 }
 
 /* ---------- first-time setup ---------- */
@@ -1306,7 +1360,42 @@ async function waitForVirt() {
   if (S.route === "setup") renderSetup();
 }
 
+/* The normal setup: the login, then the first check. */
+function renderWebSetup() {
+  const st = S.setup, login = st.login || {}, fc = st.firstCheck, c = S.check;
+  const checking = st.step === 2;
+  $app.innerHTML = h`<div class="winbar pywebview-drag-region">${winControls()}</div><div class="setup">
+    <div class="brand" style="margin-bottom:22px"><span class="brand-mark"></span>Loda Tracker</div>
+    <h1>Set up</h1>
+    <p class="lead">Loda doesn't send notifications, so Loda Tracker signs in to Loda's website for you and reads where your packages are.</p>
+    <ol class="steps-v">
+      <li class="step-card ${checking ? "done" : "active"}"><h3>Your Loda login</h3>
+        ${checking ? `<p>Saved for ${esc(login.user)}.</p>` : h`
+          <p>${login.saved ? `Your login is saved for ${esc(login.user)}.` : "Enter it here once."} Loda Tracker signs in for you, now and whenever Loda signs you out.
+            It's encrypted and stays on this PC.</p>
+          <div class="actions">
+            ${login.saved ? `<button class="btn primary" id="signIn">Sign in and check</button><button class="btn" id="setupLogin">Change login</button>`
+              : `<button class="btn primary" id="setupLogin">Enter Loda login</button>`}
+          </div>`}
+      </li>
+      <li class="step-card ${fc && fc.ok ? "done" : checking ? "active" : "locked"}"><h3>First check</h3>
+        ${!checking ? `<p>Signs in and reads your packages in the background. It takes about a minute.</p>` : h`
+          ${c.running ? h`<div class="actions" style="margin-bottom:8px"><span class="spinner"></span><span class="muted">${esc(stepLine(c.lines))}</span></div>` : ""}
+          ${fc && fc.ok ? `<p>It worked. Your packages are in.</p>` : ""}
+          ${fc && !fc.ok ? h`<div class="note err">${esc(((fc.lines || []).find((l) => l.startsWith("RUN FAILED")) || "The check stopped.").replace(/^RUN FAILED /, "Stopped "))}</div>
+            <p class="faint" style="font-size:12px">Screenshots and a report were saved; you can view them under Errors after setup.</p>` : ""}
+          <div class="actions">
+            ${fc && fc.ok ? `<button class="btn primary" id="finish">Open Loda Tracker</button>` : ""}
+            ${fc && !fc.ok ? `<button class="btn" id="fixLogin">Change login</button><button class="btn primary" id="retry">Try again</button><button class="btn ghost" id="finishAnyway">Finish anyway</button>` : ""}
+          </div>`}
+      </li>
+    </ol>
+  </div>`;
+  bindSetup();
+}
+
 function renderSetup() {
+  if ((S.setup.status || {}).way === "web") return renderWebSetup();
   const st = S.setup, s = st.status || {};
   const toolsDone = s.tools_ready && s.phone;
   if (st.step === 1 && toolsDone) st.step = 2;
@@ -1401,6 +1490,7 @@ function renderSetup() {
     <div class="brand" style="margin-bottom:22px"><span class="brand-mark"></span>Loda Tracker</div>
     <h1>Set up</h1>
     <p class="lead">Loda doesn't send notifications, so Loda Tracker opens it in a virtual phone and reads your package statuses for you. This takes four steps.</p>
+    ${s.web_supported && !c.running ? `<p><button class="btn small" id="toWeb">Use Loda's web page instead</button> <span class="faint">No Android needed.</span></p>` : ""}
     <ol class="steps-v">${card1}${card2}${card3}${card4}</ol>
   </div>`;
   bindSetup();
@@ -1413,11 +1503,13 @@ function bindSetup() {
   const st = S.setup;
   const acc = document.getElementById("acc");
   if (acc) acc.onchange = () => { st.accepted = acc.checked; renderSetup(); };
-  bindVirt();
-  const needVirt = st.status && (st.status.hypervisor === null || (st.status.hypervisor === false && !st.hv));
-  if (S.platform === "windows" && needVirt && !st._virtWaiting) {
-    st._virtWaiting = true;
-    waitForVirt().finally(() => { st._virtWaiting = false; });
+  if (st.status.way !== "web") {
+    bindVirt();
+    const needVirt = st.status && (st.status.hypervisor === null || (st.status.hypervisor === false && !st.hv));
+    if (S.platform === "windows" && needVirt && !st._virtWaiting) {
+      st._virtWaiting = true;
+      waitForVirt().finally(() => { st._virtWaiting = false; });
+    }
   }
   const osl = document.getElementById("openSetupLog");
   if (osl) osl.onclick = () => api.open_setup_log();
@@ -1466,7 +1558,12 @@ function bindSetup() {
     if (st.phoneOpened) { st.phoneOpened = false; await api.close_phone(); }
     renderSetup();
   });
-  const firstCheck = async () => { st.step = 4; st.firstCheck = null; await startCheckSetup(); };
+  on("toWeb", async () => {
+    const r = await api.set_way("web");
+    if (r.error) return alert(r.error);
+    openSetup();
+  });
+  const firstCheck = async () => { st.step = st.status.way === "web" ? 2 : 4; st.firstCheck = null; await startCheckSetup(); };
   on("signIn", firstCheck);
   on("setupLogin", () => openLogin(async (l) => { st.login = l; await firstCheck(); }));
   on("fixLogin", () => openLogin(async (l) => { st.login = l; await firstCheck(); }));
