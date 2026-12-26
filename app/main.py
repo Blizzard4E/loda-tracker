@@ -16,6 +16,7 @@ import neon  # noqa: E402
 import schedule  # noqa: E402
 import single  # noqa: E402
 import store  # noqa: E402
+import vercel  # noqa: E402
 
 UI_DIR = os.path.join(HERE, "ui")
 PREFERRED_PORT = 47813
@@ -447,17 +448,18 @@ class Api:
 
     # --- connectors (optional): nothing here runs until the user connects something ---
     def connectors_state(self):
-        return {"neon": self._sync.state()}
+        v = store.settings().get("vercel")
+        return {"neon": self._sync.state(), "vercel": {"connected": bool(v), "url": v["url"] if v else None}}
 
     def open_site(self, name):
         import webbrowser
-        webbrowser.open({"neon": "https://console.neon.tech/"}[name])
+        webbrowser.open({"neon": "https://console.neon.tech/", "vercel": "https://vercel.com/account/tokens"}[name])
 
     def _connector(self, action):
         """Run a connector action. Only messages written for the user get out."""
         try:
             return action() or {"ok": True}
-        except (neon.NeonError, store.DataError) as e:
+        except (neon.NeonError, vercel.VercelError, store.DataError) as e:
             return {"error": str(e)}
         except Exception as e:
             print("connector:", type(e).__name__, flush=True)
@@ -473,6 +475,51 @@ class Api:
 
     def neon_disconnect(self, delete=False):
         return self._connector(lambda: self._sync.disconnect(bool(delete)))
+
+    def vercel_connect(self, token):
+        def go():
+            with self._sync.lock:
+                if store.settings().get("vercel"):
+                    raise vercel.VercelError("The sharing page is already connected.")
+                store.save_settings(vercel=vercel.set_up(token, self._sync.dsn()))
+            self._sync.changed()  # the backup remembers the address, for a new PC
+        return self._connector(go)
+
+    def vercel_disconnect(self, token=None):
+        """Links stop first. Deleting the project needs a token again, and is a bonus: if it fails, say so."""
+        def go():
+            with self._sync.lock:
+                v = store.settings().get("vercel")
+                if not v:
+                    return None
+                neon.stop_sharing(self._sync.dsn())
+                store.save_settings(vercel=None)
+                self._sync.changed()
+                if token:
+                    try:
+                        vercel.delete_project(token, v["project"], v.get("team"))
+                    except vercel.VercelError as e:
+                        return {"ok": True, "note": f"All links are off, but the page wasn't deleted. {e} "
+                                                    "You can also delete the project on vercel.com."}
+        return self._connector(go)
+
+    def list_shares(self):
+        def go():
+            if not store.settings().get("vercel"):
+                return {"shares": []}
+            return {"shares": neon.shares(self._sync.dsn())}
+        return self._connector(go)
+
+    def add_share(self, tag_ids, all_tags=False):
+        def go():
+            if not store.settings().get("vercel"):
+                raise vercel.VercelError("Connect Vercel first.")
+            with self._sync.lock:
+                return {"id": neon.add_share(self._sync.dsn(), tag_ids, all_tags is True)}
+        return self._connector(go)
+
+    def end_share(self, link):
+        return self._connector(lambda: neon.end_share(self._sync.dsn(), link))
 
     # --- errors ---
     def list_errors(self):

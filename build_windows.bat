@@ -38,9 +38,9 @@ rem ---- 4. the app ----
 echo [4/5] Packaging the app ...
 "%VPY%" -m PyInstaller --noconfirm --clean --windowed --name "Loda Tracker" ^
   --icon "%CD%\build\icon.ico" ^
-  --add-data "%CD%\app\ui;ui" ^
+  --add-data "%CD%\app\ui;ui" --add-data "%CD%\web\dist;web" ^
   --hidden-import engine --hidden-import android --hidden-import store ^
-  --hidden-import schedule --hidden-import autostart --hidden-import credentials --hidden-import single --hidden-import neon ^
+  --hidden-import schedule --hidden-import autostart --hidden-import credentials --hidden-import single --hidden-import neon --hidden-import vercel ^
   --paths "%CD%\app" --collect-all uiautomator2 --collect-all adbutils --collect-all webview --collect-all pystray ^
   --distpath build\dist --workpath build\work --specpath build ^
   app\main.py || goto :fail
