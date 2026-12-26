@@ -29,6 +29,14 @@ class LoginTests(unittest.TestCase):
         moved = node("EditText", "[231,1857][934,1975]", password="true")
         self.assertIsNone(engine.login_form([USER, moved, REMEMBER]))
 
+    def test_only_loda_notification_popup_is_cancelled(self):
+        title = node("TextView", "[196,1038][887,1101]", text="Enable Notifications")
+        no, yes = node("Button", "[149,1353][543,1485]", text="取消"), node("Button", "[540,1353][931,1485]", text="确定")
+        self.assertIs(engine.notice_cancel([title, no, yes]), no)
+        self.assertIsNone(engine.notice_cancel([no, yes]))  # some other question
+        self.assertIsNone(engine.notice_cancel([title, yes]))
+        self.assertIsNone(engine.notice_cancel([title, no, no, yes]))
+
     def test_button_colour_tells_empty_from_filled(self):
         pale, red = (Image.new("RGB", (1080, 2400), c) for c in ((255, 160, 178), (255, 70, 101)))
         self.assertTrue(engine.login_button_pale(pale) and not engine.login_button_showing(pale))

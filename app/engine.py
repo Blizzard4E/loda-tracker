@@ -198,6 +198,16 @@ def permission_button():
     return None
 
 
+def notice_cancel(ns):
+    """The Cancel button of Loda's own "Enable Notifications" pop-up, or None. It comes after every start
+    while notifications are off, with Chinese buttons whatever the language."""
+    if not any(n.attrib.get("text") == "Enable Notifications" and n.attrib.get("package") == PKG for n in ns):
+        return None
+    found = [n for n in ns if n.attrib.get("package") == PKG and n.attrib.get("text") in ("取消", "Cancel")
+             and n.attrib.get("class", "").endswith("Button")]
+    return found[0] if len(found) == 1 else None
+
+
 # ---------- app flow ----------
 def tab_bar(im):
     """Looks at the actual pixels of the bottom strip (the page keeps closed pages
@@ -256,6 +266,16 @@ def popup_close_showing(im):
     return dark >= 28 and white >= 26 and dimmed
 
 
+def near(a, b, by):
+    return all(abs(x - y) <= by for x, y in zip(a[:3], b))
+
+
+def logo_showing(im):
+    """Loda's start-up logo, an orange disc on white. On a new or busy phone it can stay for a minute."""
+    orange = all(near(im.getpixel(p), (245, 121, 33), 25) for p in ((310, 1200), (770, 1200), (540, 975)))
+    return orange and all(min(im.getpixel(p)[:3]) > 245 for p in ((100, 1200), (980, 1200), (540, 500), (540, 1900)))
+
+
 def screen():
     """Which screen is really showing: pixels decide, text only fills in details
     (the page keeps closed pages hidden in its content)."""
@@ -283,6 +303,10 @@ def screen():
             return "login"
         if login_button_pale(im):
             return "sign_in_required"
+    if logo_showing(im):
+        return "loading"
+    if notice_cancel(nodes()) is not None:
+        return "notice"
     return "unknown"
 
 
@@ -362,7 +386,7 @@ def open_app_and_login():
         log("  TEST: pressing the phone's Home button to show an unexpected screen")
         d.press("home")
     J.step("get to the logged-in Me page", "a known screen at every moment")
-    end = time.time() + 120
+    end = time.time() + 240  # the first start on a new phone is slow
     last, unknown_since, logins, actions_here, popups = None, time.time(), 0, 0, 0
     failures, filled = store.settings()["login_failures"], False
     while time.time() < end:
@@ -399,6 +423,10 @@ def open_app_and_login():
             n = permission_button()
             if n is not None:
                 tap_node(n, "Don't allow")
+        elif s == "notice":
+            n = notice_cancel(nodes())
+            if n is not None:
+                tap_node(n, "Cancel (notifications)")
         elif s == "country":
             tap(text="Cambodia")
         elif s == "language":
@@ -441,7 +469,7 @@ def open_app_and_login():
         if s not in ("unknown", "loading"):
             actions_here += 1
         time.sleep(2)
-    raise Stop(f"could not reach the logged-in Me page within 2 minutes (last screen: {last})")
+    raise Stop(f"could not reach the logged-in Me page within 4 minutes (last screen: {last})")
 
 
 SHIPMENT = re.compile(r"(Z\d{6,})(Land Transportation|Sea [Tt]ransportation)?")
@@ -796,6 +824,8 @@ def main(window=False, test_unexpected=False):
         if (w, h) != (1080, 2400):
             raise Stop(f"phone screen is {w}x{h}, the tracker is built for 1080x2400")
         note_loda(serial)
+        # allowed up front: otherwise Android asks once, and Loda asks again after every start
+        android.adb("-s", serial, "shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
         open_app_and_login()
         packages = read_all_packages()
         check_pickups(packages)
