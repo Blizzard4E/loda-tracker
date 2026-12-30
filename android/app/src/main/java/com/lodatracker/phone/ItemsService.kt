@@ -2,7 +2,6 @@ package com.lodatracker.phone
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
 import android.view.View
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
@@ -33,16 +32,14 @@ private class Items(private val context: Context, private val group: String) : R
         val tags = o.getJSONArray("tags")
         row.setTextViewText(R.id.name, o.getString("name"))
         row.setTextColor(R.id.name, look.ink)
-        row.setTextViewText(R.id.side, o.getString("side"))
+        row.setTextViewText(R.id.side, PickupWords(o).day.ifEmpty { o.getString("side") })
         row.setTextColor(R.id.side, look.soft)
-        row.setViewVisibility(R.id.chip, if (tags.length() > 0) View.VISIBLE else View.GONE)
-        if (tags.length() > 0) {
-            row.setTextViewText(R.id.tag, tags.getJSONObject(0).getString("name"))
-            row.setInt(R.id.chip_back, "setColorFilter", Color.parseColor(tags.getJSONObject(0).getString("color")))
-        }
+        Widgets.tag(row, o)
         row.setViewVisibility(R.id.more, if (tags.length() > 1) View.VISIBLE else View.GONE)
         row.setTextViewText(R.id.more, "+${tags.length() - 1}")
         row.setTextColor(R.id.more, look.soft)
+        row.setViewVisibility(R.id.steps_place, if (group == "way") View.VISIBLE else View.GONE) // elsewhere all are equally far
+        if (group == "way") Widgets.steps(row, look, o)
         row.setOnClickFillInIntent(R.id.item, Intent())
         return row
     }

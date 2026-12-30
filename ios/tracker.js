@@ -231,11 +231,13 @@ async function show() {
 /* ---------- widgets ---------- */
 const REFRESH = "Refresh Loda", REFRESH_URL = `shortcuts://run-shortcut?name=${encodeURIComponent(REFRESH)}`; // a shortcut the person makes once, see screens.js
 const GROUPS = { ready: ["Ready", "#4fc489", "#18794e"], way: ["Coming", "#5e9ff0", "#2563b8"], outside: ["Waiting", "#a68bf0", "#6d4fc9"] };
+const STAGE_COLORS = { china: ["#a68bf0", "#6d4fc9"], transit: ["#5e9ff0", "#2563b8"], arrived: ["#e3c14b", "#8a6d00"], ready: ["#4fc489", "#18794e"], picked: ["#8d8a84", "#79756d"] };
 const LISTS = { ready: "ready", coming: "way", waiting: "outside" };
 const day = (t) => { const [y, m, d] = t.slice(0, 10).split("-").map(Number); return new Date(y, m - 1, d).toLocaleDateString("en-US", { month: "short", day: "numeric" }); };
 function side(i, group) {
   if (group === "outside") return i.name ? `ends in ${i.no.slice(-4)}` : "";
-  if (group === "way" && i.eta) return `Around ${day(i.eta)}`;
+  const soon = LodaPickup.expected(i, undefined, "en-US");
+  if (group === "way" && soon) return soon.day;
   if (group === "way" && i.stage !== "transit") return i.stage === "arrived" ? "In Cambodia" : "In China";
   const t = i.ready_since || (i.latest && i.latest.time);
   return t ? day(t) : "";
@@ -253,7 +255,26 @@ function widget(parameter, family) {
   const color = (g) => new Color(GROUPS[g][light ? 2 : 1]), inGroup = (g) => items.filter((i) => LodaCore.groupOf(i) === g);
   const text = (stack, words, size, c, bold) => { const t = stack.addText(words); t.font = bold ? Font.semiboldSystemFont(size) : Font.systemFont(size); t.textColor = c; t.lineLimit = 1; t.minimumScaleFactor = 0.7; return t; };
   const divider = (stack, w, h) => { const s = stack.addStack(); s.size = new Size(w, h); s.backgroundColor = rule; if (!w) s.addSpacer(); };
-  const w = new ListWidget(), group = LISTS[String(parameter || "").trim().toLowerCase()];
+  const wanted = String(parameter || "").trim().toLowerCase(), w = new ListWidget(), group = LISTS[wanted];
+  /* the five stages: those reached in the colour of the last one, and Ready always green */
+  const steps = (stack, i, high, names) => {
+    const { at } = LodaPickup.stages(i), green = new Color(STAGE_COLORS.ready[light ? 1 : 0]), reached = new Color(STAGE_COLORS[i.stage][light ? 1 : 0]);
+    const row = stack.addStack();
+    LodaPickup.NAMES.forEach((name, n) => {
+      if (n) row.addSpacer(3);
+      const column = row.addStack(); column.layoutVertically();
+      const bar = column.addStack(); bar.size = new Size(0, high); bar.cornerRadius = high / 2; bar.addSpacer();
+      if (n < at) bar.backgroundColor = reached;
+      else if (n === 3) { bar.borderColor = green; bar.borderWidth = 1; }
+      else bar.backgroundColor = new Color(light ? "#cfcbc3" : "#45433f");
+      if (names) { column.addSpacer(4); const label = column.addStack(); text(label, name, 10, n === 3 ? green : n === at - 1 ? ink : soft); label.addSpacer(); }
+    });
+  };
+  const chipOf = (row, i) => {
+    row.addSpacer(6);
+    const chip = row.addStack(); chip.backgroundColor = new Color(solid(db.tags[i.tags[0]].color)); chip.cornerRadius = 4; chip.setPadding(2, 6, 2, 6);
+    text(chip, db.tags[i.tags[0]].name, 10, new Color("#ffffff"), true);
+  };
   w.backgroundColor = card;
   w.setPadding(...(small ? [12, 10, 12, 10] : [14, 16, 12, 16]));
   w.refreshAfterDate = new Date(Date.now() + 30 * 60 * 1000); // iOS decides the real moment
@@ -262,19 +283,18 @@ function widget(parameter, family) {
     w.addSpacer(); text(w, "Loda Tracker", 14, ink, true); w.addSpacer(4); text(w, "Tap to open it and run the first check", 12, soft).lineLimit = 3; w.addSpacer();
     return w;
   }
-  const rows = (mine, g, fits) => {
+  const rows = (mine, g, fits, bars) => {
     for (const i of mine.slice(0, fits)) {
       w.addSpacer(7);
       const row = w.addStack(); row.centerAlignContent();
       text(row, i.name || "Unnamed package", 13, ink, true);
       if (!small && i.tags.length) {
-        row.addSpacer(6);
-        const chip = row.addStack(); chip.backgroundColor = new Color(solid(db.tags[i.tags[0]].color)); chip.cornerRadius = 4; chip.setPadding(2, 6, 2, 6);
-        text(chip, db.tags[i.tags[0]].name, 10, new Color("#ffffff"), true);
+        chipOf(row, i);
         if (i.tags.length > 1) { row.addSpacer(4); text(row, `+${i.tags.length - 1}`, 10, soft); }
       }
       row.addSpacer();
       if (!small) text(row, side(i, g), 12, soft);
+      if (bars) { w.addSpacer(6); steps(w, i, 5); w.addSpacer(3); }
     }
   };
   const heading = (g, mine, fits, refresh) => {
@@ -306,11 +326,34 @@ function widget(parameter, family) {
     text(row, !t ? "Not checked yet" : `Checked ${same ? new Date(t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : day(t)}`, small ? 10 : 11, soft);
     row.addSpacer(); refreshButton(row);
   };
+  if (wanted && !group) { // one package: the next one to pick up, or the one whose name or number has these words
+    const known = LodaPickup.next(items), i = wanted === "next" ? known[0]
+      : [...known, ...items].find((x) => LodaPickup.stages(x) && (x.name.toLowerCase().includes(wanted) || x.no.toLowerCase().includes(wanted)));
+    if (!i) {
+      w.addSpacer(); text(w, wanted === "next" ? "Nothing to pick up" : "Package not found", 14, ink, true); w.addSpacer(4);
+      text(w, wanted === "next" ? "The next package shows here by itself" : "As Parameter, type next, or part of a package's name", 12, soft).lineLimit = 3; w.addSpacer();
+      return w;
+    }
+    const soon = LodaPickup.expected(i, undefined, "en-US"), left = LodaPickup.stages(i).left, label = { china: "In China", transit: "On the way", arrived: "In Cambodia", ready: "Ready for pickup", picked: "Picked up" }[i.stage];
+    const about = soon && soon.time.startsWith("about");
+    const head = w.addStack(); head.centerAlignContent();
+    text(head, i.name || "Unnamed package", 14, ink, true);
+    if (!small && i.tags.length) chipOf(head, i);
+    head.addSpacer(); refreshButton(head);
+    w.addSpacer(small ? 8 : 6);
+    const ready = small && i.stage === "ready";
+    text(w, ready ? "Ready" : !soon ? label : small ? soon.day : about ? soon.line : soon.day, small ? 18 : 20, i.stage === "ready" ? new Color(STAGE_COLORS.ready[light ? 1 : 0]) : ink, true);
+    w.addSpacer(2);
+    text(w, ready ? "for pickup" : i.stage === "picked" ? day(i.latest ? i.latest.time : i.changed_at) : !soon ? left : small && about ? soon.time : soon.time && !about ? "Waiting for Loda's message" : small ? (soon.guess ? "a guess" : left) : soon.guess ? `${left}, date is a guess` : left, 12, soft);
+    w.addSpacer(); steps(w, i, 6, !small);
+    if (small) { w.addSpacer(6); text(w, left, 11, soft); }
+    return w;
+  }
   if (group) {
-    const mine = inGroup(group), fits = big ? 10 : 3;
+    const mine = inGroup(group), bars = group === "way" && !small, fits = bars ? (big ? 6 : 2) : big ? 10 : 3;
     heading(group, mine, fits, true);
     if (!mine.length) { w.addSpacer(8); text(w, "Nothing here right now", 13, soft); }
-    rows(mine, group, fits);
+    rows(mine, group, fits, bars);
     w.addSpacer();
   } else if (big) { // everything in one: the numbers, then what is ready and what is coming
     numbers(); w.addSpacer(12);
@@ -326,11 +369,11 @@ async function preview() {
   for (;;) {
     const ask = new Alert();
     ask.title = "Widgets";
-    for (const words of ["The three numbers", "Everything (large)", "Ready list", "Coming list", "Waiting list"]) ask.addAction(words);
+    for (const words of ["The three numbers", "Everything (large)", "Ready list", "Coming list", "Waiting list", "Next package"]) ask.addAction(words);
     ask.addCancelAction("Back to Loda Tracker");
     const n = await ask.present();
     if (n === -1) return;
-    await widget(["", "", "ready", "coming", "waiting"][n], n === 1 ? "large" : "medium")[n === 1 ? "presentLarge" : "presentMedium"]();
+    await widget(["", "", "ready", "coming", "waiting", "next"][n], n === 1 ? "large" : "medium")[n === 1 ? "presentLarge" : "presentMedium"]();
   }
 }
 

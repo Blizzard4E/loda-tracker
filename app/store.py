@@ -1,7 +1,7 @@
 """Loda Tracker data: your orders (names, tags), the latest check results,
 settings and run history. Plain JSON files in the app's data folder."""
 import json, os, re, sys, threading, time, uuid
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 import android
 
@@ -493,8 +493,54 @@ def describe(p):
     }
 
 
+# ---------- when it can be picked up ----------
+MESSAGE_AFTER = 225  # minutes from the pickup warehouse's receipt to Loda's pickup message, as seen so far
+TRIP_DAYS = {"Sent to overseas warehouse": (4, 6), "QC inspection and storage": (4, 7), "Chinese warehouse receipt": (4, 7)}
+ARRIVAL = "Overseas warehouse receipt"
+
+
+def _step_time(p, name):
+    return next((e["time"] for e in p.get("timeline", []) if e["event"].lower().startswith(name.lower()[:18])), None)
+
+
+def _minutes(t):
+    return int(t[11:13]) * 60 + int(t[14:16])
+
+
+def expected_pickups(packages):
+    """{no: {from, to, time, sure}}: the days, and the time of day when that is known, on which Loda's pickup
+    message can be expected. sure: Loda named the day. Learned from the packages that arrived before.
+    ios/core.js does the same."""
+    came = [(p, _step_time(p, ARRIVAL)) for p in packages]
+    came = [(p, t) for p, t in came if t]
+    usual = sorted(_minutes(t) for _, t in came)
+    trips = {}
+    for name in TRIP_DAYS:
+        days = [(date.fromisoformat(t[:10]) - date.fromisoformat(s[:10])).days for p, t in came for s in [_step_time(p, name)] if s]
+        trips[name] = (min(days), max(days)) if len(days) >= 3 else TRIP_DAYS[name]
+    out = {}
+    for p in packages:
+        if describe(p)["stage"] not in ("china", "transit", "arrived"):
+            continue
+        arrived = _step_time(p, ARRIVAL)
+        day = arrived or next((e["time"] for e in p.get("timeline", []) if e["event"].startswith("Expected")), None)
+        if day:
+            at = _minutes(arrived) if arrived else usual[(len(usual) - 1) // 2] if usual else None
+            at = None if at is None else min((at + MESSAGE_AFTER) // 30 * 30, 1410)
+            out[p["no"]] = {"from": day[:10], "to": day[:10], "time": None if at is None else f"{at // 60:02}:{at % 60:02}", "sure": True}
+            continue
+        for name, (least, most) in trips.items():
+            start = _step_time(p, name)
+            if start:
+                first = date.fromisoformat(start[:10])
+                out[p["no"]] = {"from": (first + timedelta(days=least)).isoformat(), "to": (first + timedelta(days=most)).isoformat(), "time": None, "sure": False}
+                break
+    return out
+
+
 def view():
     latest = _read(LATEST, {})
+    pickups = expected_pickups(latest.get("packages", []))
     found = {p["no"]: p for p in latest.get("packages", [])}
     all_tags = tags()
     by_name = lambda i: all_tags[i]["name"].lower()
@@ -506,7 +552,7 @@ def view():
         if p:
             item.update(describe(p))
             item.update({"state": p.get("state"), "timeline": p.get("timeline", []),
-                         "changed_at": p.get("changed_at"), "record_time": p.get("record_time")})
+                         "changed_at": p.get("changed_at"), "record_time": p.get("record_time"), "pickup": pickups.get(no)})
         else:
             item.update({"stage": "missing" if latest.get("checked_at") else "unchecked",
                          "step": 0, "steps_total": len(STEPS), "timeline": []})
@@ -529,7 +575,7 @@ def view():
 # ---------- what may leave this PC (see neon.py) ----------
 BACKUP_SETTINGS = ("theme", "filter", "check_times", "retries", "vercel")
 BACKUP_PACKAGE = ("no", "state", "record_time", "changed_at", "timeline", "ready_since")  # so never pickup_notice
-SHARED_ITEM = ("no", "name", "stage", "step", "steps_total", "eta", "changed_at")
+SHARED_ITEM = ("no", "name", "stage", "step", "steps_total", "eta", "changed_at", "pickup")
 
 
 def _shared_event(e):

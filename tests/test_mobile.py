@@ -61,6 +61,9 @@ class PhoneTests(DataCase):
         lamp = w["groups"]["ready"]["items"][0]
         self.assertEqual((lamp["name"], lamp["side"], [t["name"] for t in lamp["tags"]]), ("Lamp", "Dec 5", ["TagA", "TagB"]))
         self.assertIn("ends in GONE", [i["side"] for i in w["groups"]["outside"]["items"]])
+        self.assertEqual((lamp["at"], lamp["left"]), (4, "Pick it up now"))
+        self.assertEqual(w["orders"][0]["no"], "BOTH")  # ready, so it comes first
+        self.assertNotIn("GONE", [o["no"] for o in w["orders"]])
         self.assertNotIn("CCV", json.dumps(w))
         self.assertTrue(w["dark"])
 

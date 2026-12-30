@@ -514,7 +514,7 @@ function renderOrders() {
     </section>
 
     <section class="list">
-      <div class="row head"><div>Order</div><div>Stage</div><div>Latest update</div><div style="text-align:right">Changed</div></div>
+      <div class="row head"><div>Order</div><div>Stage</div><div>Pickup and latest update</div><div style="text-align:right">Changed</div></div>
       ${items.length ? items.map(renderRow).join("") : emptyState(total)}
     </section>`;
 }
@@ -524,18 +524,28 @@ function emptyState(total) {
   return `<div class="empty"><b>Nothing matches this filter</b>Try another stage or tag.</div>`;
 }
 
+/* the five stages; the one to wait for, Ready, stays green */
 function stepsBar(i) {
-  let out = "";
-  for (let n = 1; n <= i.steps_total; n++) out += `<i class="${n <= i.step ? "bg-" + i.stage : ""}"></i>`;
-  return `<div class="steps">${out}</div>`;
+  const s = LodaPickup.stages(i);
+  if (!s) return "";
+  const names = LodaPickup.NAMES.map((name, n) => `<span class="${n === 3 ? "goal" : n === s.at - 1 ? "at" : ""}">${name}</span>`).join("");
+  return `<div class="steps" aria-hidden="true">${LodaPickup.NAMES.map((_, n) => `<i class="${n < s.at ? "bg-" + i.stage : n === 3 ? "goal" : ""}"></i>`).join("")}</div>
+    ${i.stage === "picked" ? "" : `<div class="step-names" aria-hidden="true">${names}</div>`}`;
+}
+function stagesLeft(i) {
+  const s = LodaPickup.stages(i);
+  return s && i.stage !== "picked" ? `<span class="left ${i.stage === "ready" ? "c-ready" : ""}">${s.left}</span>` : "";
 }
 
 function renderRow(i) {
-  const latest = i.latest;
+  const latest = i.latest, soon = LodaPickup.expected(i);
   let ev;
   if (i.pickup_notice) {
-    ev = h`<div class="what">Pickup at ${esc(i.pickup_notice.place)}</div>
+    ev = h`<div class="what c-ready">Pickup at ${esc(i.pickup_notice.place)}</div>
       <div class="when">Loda pickup message · ${esc(fmt(i.pickup_notice.time))}</div>`;
+  } else if (soon) {
+    ev = h`<div class="what">Ready: ${esc(soon.line)}</div>
+      <div class="when">${latest ? `${esc(latest.event)} · ${esc(fmt(latest.time))}` : ""}</div>`;
   } else if (latest) {
     ev = h`<div class="what">${esc(latest.event)}${latest.place ? ` <span class="faint">· ${esc(latest.place)}</span>` : ""}</div>
       <div class="when">${esc(fmt(latest.time))}${i.eta ? ` · ETA ${esc(fmt(i.eta, false))}` : ""}</div>`;
@@ -551,8 +561,8 @@ function renderRow(i) {
       ${i.tags.length ? `<div class="tags">${i.tags.map((t) => tagChip(t)).join("")}</div>` : ""}
     </div>
     <div>
-      <span class="pill p-${i.stage}">${esc(stageLabel(i.stage))}</span>
-      ${i.step && !i.pickup_notice ? stepsBar(i) : ""}
+      <span class="pill p-${i.stage}">${esc(stageLabel(i.stage))}</span> ${stagesLeft(i)}
+      ${stepsBar(i)}
     </div>
     <div class="event">${ev}</div>
     <div class="updated">${esc(ago(i.changed_at || i.added))}</div>
@@ -605,9 +615,14 @@ function openDrawer(no) {
       <div class="t-when">${esc(fmt(i.pickup_notice.time))}</div>
       <div class="t-where">${esc(i.pickup_notice.place)} · Box ${esc(i.pickup_notice.box)}</div></li>`;
   }
+  const soon = LodaPickup.expected(i);
   if (tl.length || i.pickup_notice) {
-    const next = i.pickup_notice ? STEP_NAMES.indexOf("Self pickup") : tl.length;
-    rows += STEP_NAMES.slice(next).map((n) => `<li class="estimate faint"><div class="t-what">${esc(n)}</div></li>`).join("");
+    const start = (e) => e.toLowerCase().slice(0, 18);  // Loda can leave a step out, so go on from the last one it named
+    const known = Math.max(tl.length ? 0 : -1, ...tl.map((e) => STEP_NAMES.findIndex((n) => start(n) === start(e.event))));
+    const next = i.pickup_notice ? STEP_NAMES.indexOf("Self pickup") : known + 1;
+    rows += STEP_NAMES.slice(next).map((n) => (n === "Self pickup" && !["ready", "picked"].includes(i.stage)
+      ? h`<li class="estimate goal"><div class="t-what">Ready for pickup</div><div class="t-when">${soon ? `${esc(soon.line)}, when Loda sends its message` : "When Loda sends its message"}</div></li>` : "")
+      + `<li class="estimate faint"><div class="t-what">${esc(n)}</div></li>`).join("");
   }
 
   $overlay.innerHTML = h`<div class="scrim" id="scrim"></div>
@@ -618,11 +633,12 @@ function openDrawer(no) {
       </div>
       <div class="drawer-body">
         <dl class="meta">
-          <dt>Stage</dt><dd><span class="pill p-${i.stage}">${esc(stageLabel(i.stage))}</span>${i.step && !i.pickup_notice ? ` <span class="muted">step ${i.step} of ${i.steps_total}</span>` : ""}</dd>
+          <dt>Stage</dt><dd><span class="pill p-${i.stage}">${esc(stageLabel(i.stage))}</span> ${stagesLeft(i)}</dd>
+          ${soon ? h`<dt>Ready for pickup</dt><dd><b>${esc(soon.line)}</b></dd>` : ""}
           ${i.pickup_notice ? h`<dt>Pickup location</dt><dd><b>${esc(i.pickup_notice.place)}</b></dd>
             <dt>Pickup message</dt><dd>${esc(fmt(i.pickup_notice.time))}</dd>` : ""}
           ${i.state ? `<dt>Loda status</dt><dd>${esc(i.state)}</dd>` : ""}
-          ${i.eta ? `<dt>Expected</dt><dd>${esc(fmt(i.eta, false))}</dd>` : ""}
+          ${i.eta ? `<dt>In Cambodia</dt><dd>Around ${esc(fmt(i.eta, false))}</dd>` : ""}
           ${i.shipment ? `<dt>Shipment</dt><dd class="mono selectable">${esc(i.shipment)}</dd>` : ""}
           ${i.changed_at ? `<dt>Last change</dt><dd>${esc(fmt(i.changed_at))}</dd>` : ""}
         </dl>

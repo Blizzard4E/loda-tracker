@@ -1,3 +1,5 @@
+import "../../app/ui/pickup.js"; // the words are the app's own
+
 // Times come without a zone and are Cambodia time already: show them as written, wherever the reader is.
 export function when(text, withTime = true) {
   const m = /^(\d{4})-(\d\d)-(\d\d)(?:[T ](\d\d):(\d\d))?/.exec(text || "");
@@ -20,19 +22,26 @@ export const stage = (s) => (Object.hasOwn(STAGES, s) ? { label: STAGES[s], colo
 export const eventName = (e) =>
   e === "Load and send to" ? "Loaded and sent on" : e.charAt(0).toUpperCase() + e.slice(1);
 
+const { NAMES, stages, expected: pickup } = globalThis.LodaPickup;
+export { NAMES, stages };
+/** When it should be ready, seen from Cambodia, wherever the reader is. */
+export const soon = (item) => pickup(item, new Date().toLocaleString("sv-SE", { timeZone: "Asia/Phnom_Penh" }).slice(0, 16), "en-US");
+
 const expected = (e) => e.event.startsWith("Expected");
 
 /** Newest first. An estimate is only shown while it is still ahead. */
 export function timeline(item) {
   const last = item.latest;
-  return (item.timeline || [])
+  const ready = soon(item);
+  const ahead = ready ? [{ name: "Ready for pickup", time: ready.line, kind: "goal" }] : [];
+  return ahead.concat((item.timeline || [])
     .filter((e) => !expected(e) || item.eta)
     .map((e) => ({
       name: eventName(e.event),
       time: expected(e) ? `${when(e.time, false)} (estimate)` : when(e.time),
       kind: expected(e) ? "estimate" : last && e.time === last.time && e.event === last.event ? "now" : "done",
     }))
-    .reverse();
+    .reverse());
 }
 
 /** A tag's own colour behind white text, darkened only as far as the text needs (contrast 4.5). */

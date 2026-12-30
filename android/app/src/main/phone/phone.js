@@ -21,7 +21,7 @@ function phoneGroup(i) {  // the same as group_of() in mobile.py
 }
 function side(i, group) {
   if (group === "outside") return "";  // its number is in the row
-  if (group === "way" && i.eta) return `Around ${fmt(i.eta, false)}`;
+  if (group === "way" && LodaPickup.expected(i)) return "";  // it has its own line
   if (group === "way" && i.stage === "arrived") return "In Cambodia";
   if (group === "way" && i.stage === "china") return "In China";
   return i.ready_since || i.latest ? fmt(i.ready_since || i.latest.time, false) : "";
@@ -31,13 +31,14 @@ function details(i) {
   if (i.pickup_notice) out.push(`Pickup at ${i.pickup_notice.place}, box ${i.pickup_notice.box}`, fmt(i.pickup_notice.time));
   else if (i.latest) out.push([i.latest.event, i.latest.place].filter(Boolean).join(", "), fmt(i.latest.time));
   else out.push(i.stage === "missing" ? "Not found in your Loda packages" : i.stage === "unchecked" ? "Waiting for the first check" : i.stage === "china" ? "Not in Loda's storage yet" : "No tracking yet");
-  if (i.eta) out.push(`Expected around ${fmt(i.eta, false)}`);
   return out.join(" · ");
 }
 function phoneOrder(i, group, card) {
+  const soon = LodaPickup.expected(i), bar = group === "way" || group === "ready";
   return h`<div class="po ${card ? "card" : ""}" data-no="${esc(i.no)}" role="button" tabindex="0">
     <div class="po-top"><span class="name ${i.name ? "" : "unnamed"}">${esc(i.name || "Unnamed package")}</span><span class="po-side">${esc(side(i, group))}</span></div>
-    <div class="po-what"><b class="c-${i.stage}">${esc(stageLabel(i.stage))}</b> · ${esc(details(i))}</div>
+    ${soon ? `<div class="po-soon">Ready: ${esc(soon.line)}</div>` : ""}${bar ? stepsBar(i) : ""}
+    <div class="po-what"><b class="c-${i.stage}">${esc(stageLabel(i.stage))}</b>${bar && LodaPickup.stages(i) ? ` · ${LodaPickup.stages(i).left}` : ""} · ${esc(details(i))}</div>
     <div class="po-end"><div class="tags">${i.tags.map((t) => tagChip(t)).join("")}</div><span class="mono">${esc(i.no)}</span></div>
   </div>`;
 }
@@ -152,7 +153,7 @@ function openMore() {
   ]);
 }
 function openAddWidget() {
-  openSheet("Add widget", ["Status: the three numbers", "Ready list", "Coming list", "Waiting list"].map((label, n) => [label, async () => {
+  openSheet("Add widget", ["Status: the three numbers", "Ready list", "Coming list", "Waiting list", "One package"].map((label, n) => [label, async () => {
     if (!(await api.add_widget(n))) alert("Your home screen can't add it from here. Hold an empty place on it, choose Widgets and look for Loda Tracker.");
   }]));
 }

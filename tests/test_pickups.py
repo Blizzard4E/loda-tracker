@@ -1,3 +1,6 @@
+import json
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -44,6 +47,33 @@ class PickupTests(unittest.TestCase):
         p["timeline"].append({"event": "Self pickup", "time": "2025-04-04 11:00:00"})
         self.assertEqual(store.describe(p)["stage"], "picked")
         self.assertIsNone(store.describe(p)["pickup_notice"])
+
+    def test_expected_day_is_learned_from_earlier_packages(self):
+        e = lambda time, event: {"time": time, "event": event}
+        sent, came = "Sent to overseas warehouse", "Overseas warehouse receipt"
+        old = [{"no": f"OLD{n}", "state": "Overseas has been released", "timeline": [e(f"2025-03-0{n} 15:00:00", sent), e(f"2025-03-{10 + n} {at}", came)]}
+               for n, at in ((1, "10:20:00"), (2, "11:51:00"), (3, "10:26:00"))]
+        new = {"no": "NEW", "state": "Has been sent overseas", "timeline": [e("2025-04-28 15:00:00", sent)]}
+        got = lambda *p: store.expected_pickups([*p]).get("NEW")
+        self.assertEqual(got(new), {"from": "2025-05-02", "to": "2025-05-04", "time": None, "sure": False})
+        self.assertEqual(got(*old, new), {"from": "2025-05-08", "to": "2025-05-08", "time": None, "sure": False})
+        named = dict(new, timeline=new["timeline"] + [e("2025-05-03 00:00:00", "Expected to arrive in Cambodia")])
+        self.assertEqual(got(named), {"from": "2025-05-03", "to": "2025-05-03", "time": None, "sure": True})
+        self.assertEqual(got(*old, named)["time"], "14:00")
+        self.assertEqual(got(dict(named, timeline=named["timeline"] + [e("2025-05-04 12:10:00", came)])), {"from": "2025-05-04", "to": "2025-05-04", "time": "15:30", "sure": True})
+        self.assertIsNone(got(dict(new, timeline=[])))
+        self.assertEqual(set(store.expected_pickups([*old, dict(new, pickup_notice=NOTICE)])), set())
+        if shutil.which("node"):  # the iPhone's own copy of the rules
+            for packages in ([new], [*old, new], [named], [*old, named], [*old, dict(named, timeline=named["timeline"] + [e("2025-05-04 12:10:00", came)])]):
+                db = {"orders": {p["no"]: {"name": "", "tags": [], "added": ""} for p in packages}, "tags": {}, "latest": {"packages": packages}}
+                code = "const c=require(process.argv[1]);console.log(JSON.stringify(c.view(JSON.parse(process.argv[2])).items.find((i)=>i.no==='NEW').pickup))"
+                r = subprocess.run(["node", "-e", code, str(Path(__file__).resolve().parents[1] / "ios" / "core.js"), json.dumps(db)], capture_output=True, text=True, check=True)
+                self.assertEqual(json.loads(r.stdout), got(*packages))
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_words(self):
+        r = subprocess.run(["node", str(Path(__file__).with_name("pickup_words.mjs"))], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_confirmed_once_preserved_when_inbox_unavailable_then_cleared(self):
         with tempfile.TemporaryDirectory() as tmp, patch.multiple(

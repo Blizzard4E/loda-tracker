@@ -4,7 +4,7 @@ applyTheme = (t) => { document.documentElement.dataset.theme = t === "light" ? "
 openAddWidget = () => openSheet("Add a widget from the home screen", [
   ["1. Hold an empty place on the home screen and add a Scriptable widget", () => {}],
   ["2. Hold the widget, choose Edit Widget, and pick this script", () => {}],
-  ["3. As Parameter, type ready, coming or waiting for a list. Leave it empty for the three numbers, or everything in a large widget", () => {}],
+  ["3. As Parameter, type ready, coming or waiting for a list, next for the next package to pick up, or part of a name for that package. Leave it empty for the three numbers, or everything in a large widget", () => {}],
   ["<b>See how they look</b>", () => { Script.tell("preview"); toast("Close this page to see the widgets.", 6000); }],
 ]);
 openLogin = () => { Script.tell("login"); toast("Close this page. Scriptable then asks for your login and opens it again.", 8000); };

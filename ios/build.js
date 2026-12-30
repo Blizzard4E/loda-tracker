@@ -10,7 +10,7 @@ const icon = `data:image/png;base64,${fs.readFileSync(path.join(__dirname, "../a
 const css = ["../app/ui/style.css", phone + "phone.css", "screens.css"].map(read).join("\n").replace(/url\("?icon\.png"?\)/g, `url("${icon}")`);
 const ready = 'window.dispatchEvent(new Event("pywebviewready"));', phoneJs = read(phone + "phone.js");
 if (phoneJs.split(ready).length !== 2) throw new Error("phone.js no longer starts the way this expects");
-const scripts = ["/*STATE*/", read("core.js"), read("page.js"), read("../app/ui/app.js"), phoneJs.replace(ready, ""), read("screens.js")];
+const scripts = ["/*STATE*/", read("core.js"), read("page.js"), read("../app/ui/pickup.js"), read("../app/ui/app.js"), phoneJs.replace(ready, ""), read("screens.js")];
 const html = `<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Loda Tracker</title><style>${css}</style></head>
 <body><div id="app"><div class="starting"><span class="brand-mark"></span>Starting</div></div><div id="overlay"></div>${scripts.map((s) => `<script>${inline(s)}</script>`).join("\n")}</body></html>`;
 /* the database's rules are the PC's own, one statement at a time */
@@ -26,4 +26,4 @@ for (const f of walk(dist)) {
 }
 const page = `const NEON_SCHEMA = ${JSON.stringify(statements)};\nconst PAGE_VERSION = ${JSON.stringify(pageMark.digest("hex").slice(0, 16))};\nconst PAGE_CONFIG = ${JSON.stringify(JSON.parse(read("../web/dist/vercel.json")))};\nconst PAGE_FILES = ${JSON.stringify(zlib.gzipSync(JSON.stringify(pageParts), { level: 9 }).toString("base64"))};\n`;
 const version = { version: read("../app/version.txt").trim(), build: "Scriptable" };
-write("Loda Tracker.js", `${head("box")}${lodaPage}const VERSION = ${JSON.stringify(version)};\nconst PAGE_HTML = ${JSON.stringify(html)};\n${read("core.js").replace(/^if \(typeof module.*\n/m, "")}\n${page}${read("online.js")}\n${read("tracker.js")}`);
+write("Loda Tracker.js", `${head("box")}${lodaPage}const VERSION = ${JSON.stringify(version)};\nconst PAGE_HTML = ${JSON.stringify(html)};\n${read("core.js").replace(/^if \(typeof module.*\n/m, "")}\n${page}${read("online.js")}\n${read("../app/ui/pickup.js")}\n${read("tracker.js")}`);

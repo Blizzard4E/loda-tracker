@@ -51,6 +51,34 @@ const LodaCore = (() => {
     };
   }
 
+  /* store.expected_pickups */
+  const MESSAGE_AFTER = 225, ARRIVAL = "Overseas warehouse receipt";
+  const TRIP_DAYS = [["Sent to overseas warehouse", 4, 6], ["QC inspection and storage", 4, 7], ["Chinese warehouse receipt", 4, 7]];
+  function expectedPickups(packages) {
+    const stepTime = (p, name) => ((p.timeline || []).find((e) => starts(e.event, name.slice(0, 18))) || {}).time;
+    const minutes = (t) => Number(t.slice(11, 13)) * 60 + Number(t.slice(14, 16)), dayNo = (t) => Date.parse(`${t.slice(0, 10)}T00:00:00Z`) / 864e5;
+    const toDay = (n) => new Date(n * 864e5).toISOString().slice(0, 10);
+    const came = packages.map((p) => [p, stepTime(p, ARRIVAL)]).filter(([, t]) => t), usual = came.map(([, t]) => minutes(t)).sort((a, b) => a - b);
+    const trips = TRIP_DAYS.map(([name, least, most]) => {
+      const days = came.filter(([p]) => stepTime(p, name)).map(([p, t]) => dayNo(t) - dayNo(stepTime(p, name)));
+      return days.length >= 3 ? [name, Math.min(...days), Math.max(...days)] : [name, least, most];
+    });
+    const out = {};
+    for (const p of packages) {
+      if (!["china", "transit", "arrived"].includes(describe(p).stage)) continue;
+      const arrived = stepTime(p, ARRIVAL), day = arrived || ((p.timeline || []).find((e) => e.event.startsWith("Expected")) || {}).time;
+      if (day) {
+        let at = arrived ? minutes(arrived) : usual.length ? usual[Math.floor((usual.length - 1) / 2)] : null;
+        if (at !== null) at = Math.min(Math.floor((at + MESSAGE_AFTER) / 30) * 30, 1410);
+        out[p.no] = { from: day.slice(0, 10), to: day.slice(0, 10), time: at === null ? null : `${two(Math.floor(at / 60))}:${two(at % 60)}`, sure: true };
+        continue;
+      }
+      const trip = trips.find(([name]) => stepTime(p, name));
+      if (trip) { const first = dayNo(stepTime(p, trip[0])); out[p.no] = { from: toDay(first + trip[1]), to: toDay(first + trip[2]), time: null, sure: false }; }
+    }
+    return out;
+  }
+
   /* ---------- a finished check ---------- */
   const finished = (db) => Object.fromEntries((db.latest.packages || []).filter((p) => collected(p.timeline || [])).map((p) => [p.no, p]));
 
@@ -238,16 +266,17 @@ const LodaCore = (() => {
   function sharedItems(db) {
     const event = (e) => ({ time: e.time, event: (STEPS.find(([n]) => starts(e.event, n.slice(0, 18))) || ["Status update"])[0] });
     return view(db).items.filter((i) => i.tags.length).map((i) => ({ no: i.no, tags: i.tags, item: {
-      ...Object.fromEntries(["no", "name", "stage", "step", "steps_total", "eta", "changed_at"].map((k) => [k, i[k] ?? null])), latest: i.latest ? event(i.latest) : null, timeline: i.timeline.map(event) } }));
+      ...Object.fromEntries(["no", "name", "stage", "step", "steps_total", "eta", "changed_at", "pickup"].map((k) => [k, i[k] ?? null])), latest: i.latest ? event(i.latest) : null, timeline: i.timeline.map(event) } }));
   }
 
   /* ---------- what the screens and widgets show ---------- */
   function view(db) {
     const found = Object.fromEntries((db.latest.packages || []).map((p) => [p.no, p]));
+    const pickups = expectedPickups(db.latest.packages || []);
     const byName = (a, b) => db.tags[a].name.toLowerCase().localeCompare(db.tags[b].name.toLowerCase());
     const items = Object.entries(db.orders).map(([no, o]) => {
       const p = found[no], item = { no, name: o.name || "", added: o.added, tags: (o.tags || []).filter((t) => db.tags[t]).sort(byName) };
-      return p ? Object.assign(item, describe(p), { state: p.state, timeline: p.timeline || [], changed_at: p.changed_at, record_time: p.record_time })
+      return p ? Object.assign(item, describe(p), { state: p.state, timeline: p.timeline || [], changed_at: p.changed_at, record_time: p.record_time, pickup: pickups[no] || null })
         : Object.assign(item, { stage: db.latest.checked_at ? "missing" : "unchecked", step: 0, steps_total: STEPS.length, timeline: [] });
     });
     const counts = Object.fromEntries(Object.keys(STAGES).map((k) => [k, items.filter((i) => i.stage === k).length]));

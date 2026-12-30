@@ -5,7 +5,7 @@ import { Accordion, AccordionChevron, AccordionContent, AccordionItem, Accordion
 import { Badge } from "@/components/ui/badge";
 import { IconButton } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { eventName, solidColor, stage, tagsOf, timeline, when } from "./format";
+import { eventName, NAMES, solidColor, soon, stage, stages, tagsOf, timeline, when } from "./format";
 import "./index.css";
 
 function ThemeButton({ className }) {
@@ -28,6 +28,7 @@ const Tags = ({ tags, className }) => (
 const DOT = {
   now: "bg-primary ring-4 ring-primary/20",
   done: "bg-muted-foreground",
+  goal: "border-2 border-(--ready) bg-card",
   estimate: "border-[1.5px] border-muted-foreground bg-card",
 };
 
@@ -39,7 +40,7 @@ function Timeline({ steps }) {
         <li key={n} className="relative pb-3.5 pl-[22px] last:pb-0" aria-current={s.kind === "now" ? "step" : undefined}>
           <span aria-hidden className={cn("absolute top-1.5 left-[3px] size-[9px] rounded-full", DOT[s.kind])} />
           {n < steps.length - 1 && <span aria-hidden className="absolute top-[19px] -bottom-0.5 left-[7px] w-px bg-border" />}
-          <span className={cn("block", s.kind === "now" && "font-semibold", s.kind === "estimate" && "text-muted-foreground")}>{s.name}</span>
+          <span className={cn("block", s.kind === "now" && "font-semibold", s.kind === "estimate" && "text-muted-foreground", s.kind === "goal" && "font-semibold text-(--ready)")}>{s.name}</span>
           <span className="text-[13px] text-muted-foreground">{s.time}</span>
         </li>
       ))}
@@ -47,15 +48,33 @@ function Timeline({ steps }) {
   );
 }
 
+/** The five stages. Ready, the one to wait for, stays green. */
+function Stages({ item, color }) {
+  const { at } = stages(item);
+  return (
+    <span className="col-span-full mt-2 grid grid-cols-5 gap-x-1 text-[11px] font-normal text-muted-foreground" aria-hidden>
+      {NAMES.map((name, n) => (
+        <span key={name} className="min-w-0">
+          <span className={cn("mb-1 block h-[5px] rounded-[2px]", n >= at && (n === 3 ? "border border-(--ready)" : "bg-muted-foreground/30"))} style={n < at ? { background: `var(--${color})` } : undefined} />
+          <span className={cn("block whitespace-nowrap", n === 3 ? "text-(--ready)" : n === at - 1 && "font-medium text-foreground")}>{name}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function Order({ item }) {
-  const st = stage(item.stage);
+  const st = stage(item.stage), ready = soon(item), far = item.stage !== "picked" && stages(item);
   return (
     <AccordionItem value={item.no}>
       <AccordionTrigger className="px-4 py-3.5 sm:px-5 sm:py-4">
         <span className={cn("wrap-anywhere", item.name ? "font-semibold" : "text-muted-foreground")}>{item.name || "Unnamed package"}</span>
         <Badge variant="stage" style={{ "--c": `var(--${st.color})` }}>{st.label}</Badge>
         <AccordionChevron />
-        {item.latest && (
+        {ready && <span className="col-span-full text-sm">Ready: {ready.line}</span>}
+        {item.stage === "ready" && <span className="col-span-full text-sm text-(--ready)">Can be picked up now</span>}
+        {far && <Stages item={item} color={st.color} />}
+        {item.latest && !far && (
           <span className="col-span-full text-sm text-muted-foreground group-data-[state=open]:hidden">
             {eventName(item.latest.event)}, {when(item.latest.time)}
           </span>
@@ -64,6 +83,7 @@ function Order({ item }) {
       <AccordionContent className="px-4 pt-0.5 pb-[18px] sm:px-5 sm:pb-[22px]">
         <dl className="mb-[18px] grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-1 [&_dt]:text-muted-foreground">
           <dt>Tracking number</dt><dd className="font-mono text-[13px] wrap-anywhere">{item.no}</dd>
+          {ready && <><dt>Ready for pickup</dt><dd>{ready.line}</dd></>}
           {item.eta && <><dt>Expected in Cambodia</dt><dd>Around {when(item.eta, false)}</dd></>}
           <dt>Tags</dt><dd><Tags tags={item.tags} /></dd>
         </dl>

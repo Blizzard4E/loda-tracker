@@ -210,6 +210,27 @@ def scheduled(asked=False):
 GROUPS = (("ready", "Ready", "#4fc489", "#18794e"), ("way", "Coming", "#5e9ff0", "#2563b8"), ("outside", "Waiting", "#a68bf0", "#6d4fc9"))
 
 
+STAGES = {"china": (1, "#a68bf0", "#6d4fc9"), "transit": (2, "#5e9ff0", "#2563b8"), "arrived": (3, "#e3c14b", "#8a6d00"),
+          "ready": (4, "#4fc489", "#18794e"), "picked": (5, "#8d8a84", "#79756d")}
+
+
+def stages(i):
+    """How far a package is, as stages() in ui/pickup.js. Kotlin adds the words for the day."""
+    if i["stage"] not in STAGES:
+        return {}
+    at, dark, light = STAGES[i["stage"]]
+    if i["stage"] == "china" and not i.get("latest"):
+        at = 0
+    left = {0: "Not in storage yet", 3: "1 stage to pickup", 4: "Pick it up now", 5: "Picked up"}.get(at, f"{4 - at} stages to pickup")
+    return {"stage": i["stage"], "at": at, "left": left, "dark": dark, "light": light, "pickup": i.get("pickup")}
+
+
+def next_up(items):
+    """Closest to pickup first, as next() in ui/pickup.js; those already picked up last."""
+    known = [i for i in items if i["stage"] in STAGES]
+    return sorted(known, key=lambda i: (i["stage"] == "picked", i["stage"] != "ready", (i.get("pickup") or {}).get("from") or "9", -stages(i)["at"], i["no"]))
+
+
 def group_of(i):
     if i["stage"] in ("ready", "picked"):
         return i["stage"]
@@ -248,12 +269,13 @@ def widgets():
     v, s = store.view(), store.settings()
     tags = {t["id"]: t for t in v["tags"]}
     order = sorted(v["items"], key=lambda i: i.get("changed_at") or i.get("added") or "", reverse=True)
+    row = lambda i: {"name": i["name"] or "Unnamed package", "side": side(group_of(i), i), **stages(i),
+                     "tags": [{"name": tags[t]["name"], "color": solid(tags[t]["color"])} for t in i["tags"]]}
     groups = {}
     for key, title, dark, light in GROUPS:
-        items = [{"name": i["name"] or "Unnamed package", "side": side(key, i),
-                  "tags": [{"name": tags[t]["name"], "color": solid(tags[t]["color"])} for t in i["tags"]]}
-                 for i in order if group_of(i) == key]
+        items = [row(i) for i in order if group_of(i) == key]
         groups[key] = {"title": title, "dark": dark, "light": light, "count": len(items), "items": items}
     failed = v["last_run"] and not v["last_run"]["ok"]
     return {"dark": s["theme"] != "light", "ready": bool(s["setup_done"]), "groups": groups,
+            "orders": [dict(row(i), no=i["no"], label=v["stages"][i["stage"]]) for i in next_up(order)],
             "note": f"Last check failed. Checked {_day(v['checked_at'])}" if failed and v["checked_at"] else ""}

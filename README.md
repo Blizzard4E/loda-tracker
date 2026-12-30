@@ -20,6 +20,7 @@ Your data stays on your device. Online backup and sharing are optional. This is 
 - **One list** of all orders, with stage, progress, arrival estimate, pickup messages and tracking history.
 - **Names and tags** for your orders. Tags can be renamed and recoloured at any time.
 - **Automatic Loda sign-in** if Loda logs itself out (Settings > Loda login).
+- **When to pick it up:** five stages for every package, and the day it should be ready. Loda names the day a while after a package leaves China; until then it is a guess from your earlier packages.
 - **Home screen widgets** on Android, iPhone and iPad.
 - **Sync and sharing**, if you want them, through your own free accounts.
 - **Error reports** for checks that fail. On Windows and Android they include screenshots.
@@ -55,7 +56,7 @@ If Loda's website ever stops working with Loda Tracker, turn on **Settings > Use
 2. Allow installing from that app when Android asks.
 3. Enter your Loda login. The first check starts by itself.
 
-Checks run at your times with the app closed. There are four home screen widgets: the numbers, and the Ready, Coming and Waiting lists. The arrow on a widget checks Loda without opening the app. It needs Android 8 or newer, 64-bit.
+Checks run at your times with the app closed. There are five home screen widgets: the numbers, the Ready, Coming and Waiting lists, and one package. The last one follows the next package to pick up, or one you choose. The arrow on a widget checks Loda without opening the app. It needs Android 8 or newer, 64-bit.
 
 **Updating:** install the new APK over the old one. Your login and orders stay.
 
@@ -109,6 +110,8 @@ iOS decides whether a shortcut may run while the device is locked. If a check do
    | `ready` | Packages you can pick up |
    | `coming` | Packages on the way |
    | `waiting` | Packages that aren't at Loda yet |
+   | `next` | The next package to pick up, with its five stages |
+   | part of a name | That package, for example `figure` |
 
 Tap a widget to open your list. The arrow on medium and large widgets runs **Refresh Loda**.
 

@@ -54,9 +54,11 @@ class Stack { // enough of ListWidget and WidgetStack to draw them
   addText(t) { drawn.push(t); const k = { text: t }; this.kids.push(k); return k; }
   addImage() { const k = { image: true }; this.kids.push(k); return k; }
   layoutVertically() { this.down = true; } centerAlignContent() { this.middle = true; } setPadding(...p) { this.pad = p; }
-  html() {
+  get grows() { return !this.down && !(this.size && this.size.w) && this.kids.some((k) => "space" in k && !k.space) || this.kids.some((k) => k instanceof Stack && k.grows && this.down); }
+  html(inRow) {
     const size = this.size ? `${this.size.w ? `width:${this.size.w}px;` : "align-self:stretch;"}${this.size.h ? `height:${this.size.h}px;` : ""}flex:none;` : "";
-    return `<div style="display:flex;min-width:0;flex-direction:${this.down ? "column" : "row"};align-items:${this.middle ? "center" : this.down ? "stretch" : "flex-start"};${size}${this.pad ? `padding:${this.pad.join("px ")}px;` : ""}background:${this.backgroundColor ? this.backgroundColor.c : "none"};border-radius:${this.cornerRadius || 0}px">${this.kids.map((k) => k instanceof Stack ? k.html()
+    const grow = inRow && this.grows ? "flex:1 1 0;" : "", line = this.borderWidth ? `box-shadow:inset 0 0 0 ${this.borderWidth}px ${this.borderColor.c};` : "";
+    return `<div style="display:flex;min-width:0;flex-direction:${this.down ? "column" : "row"};align-items:${this.middle ? "center" : this.down ? "stretch" : "flex-start"};${size}${grow}${line}${this.pad ? `padding:${this.pad.join("px ")}px;` : ""}background:${this.backgroundColor ? this.backgroundColor.c : "none"};border-radius:${this.cornerRadius || 0}px">${this.kids.map((k) => k instanceof Stack ? k.html(!this.down)
       : k.image ? `<b style="color:${k.tintColor.c};font:15px/1 sans-serif">&#8635;</b>` : "text" in k ? `<span style="font:${k.font};color:${k.textColor.c};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto">${k.text}</span>` : `<i style="flex:${k.space ? `0 0 ${k.space}px` : "1 1 0"}"></i>`).join("")}</div>`;
   }
 }
@@ -125,7 +127,7 @@ try {
     console.log(fs.readFileSync(path.join(dir, "loda-tracker", "report.txt"), "utf8").split("\n").filter((l) => !/^(page|saved)/.test(l)).join("; ")); console.log("here:", names(f)); console.log("same in Neon:", names(f) === names(o), "| sharing", f.vercel?.url, o.settings.vercel?.url === f.vercel?.url, "| secrets in files:", /made-up-password|MARKER/.test(fs.readdirSync(path.join(dir, "loda-tracker")).map((n) => fs.readFileSync(path.join(dir, "loda-tracker", n), "utf8")).join("")));
     await play("shortcuts"); const e = data(); console.log("Shortcuts:", JSON.stringify(e.settings.last_shortcut), JSON.stringify(e.errors.map((x) => [x.step, x.reason])), "| in Neon:", (await inNeon()).checked_at === e.latest.checked_at);
     const sizes = { small: [155, 155], medium: [342, 155], large: [342, 342] }; let sheet = "";
-    for (const [p, family] of [["", "small"], ["", "medium"], ["ready", "medium"], ["ready", "small"], ["coming", "medium"], ["", "large"], ["coming", "large"], ["waiting", "medium"]]) {
+    for (const [p, family] of [["", "small"], ["", "medium"], ["ready", "medium"], ["ready", "small"], ["coming", "medium"], ["", "large"], ["coming", "large"], ["waiting", "medium"], ["next", "medium"], ["next", "small"], ["jacket", "medium"], ["nothing like it", "small"]]) {
       drawn.length = 0; widgets.length = 0; await play("widget", p, family); const [w, h] = sizes[family];
       sheet += `<div class="w" style="width:${w}px;height:${h}px">${widgets[0].html()}</div>`;
     }
